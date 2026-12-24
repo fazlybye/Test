@@ -83,6 +83,38 @@ local function springy(button)
     end)
 end
 
+-- Lucide names from https://lucide.dev/icons, served as Roblox spritesheets by this community pack
+local LUCIDE_URL = "https://raw.githubusercontent.com/deividcomsono/lucide-roblox-direct/refs/heads/main/source.lua"
+local lucide
+
+local function getLucide()
+    if lucide == nil then
+        local ok, result = pcall(function() return loadstring(game:HttpGet(LUCIDE_URL))() end)
+        lucide = ok and type(result) == "table" and result or false
+        if not lucide then warn("NeverUI: Lucide icons failed to load: " .. tostring(result)) end
+    end
+    return lucide
+end
+
+-- icon: Lucide name ("crosshair"), "rbxassetid://..." string, or asset id number
+local function applyIcon(image, icon)
+    if type(icon) == "number" then icon = "rbxassetid://" .. icon end
+    if type(icon) ~= "string" then return false end
+    if string.find(icon, "://", 1, true) then
+        image.Image, image.ImageRectOffset, image.ImageRectSize = icon, Vector2.zero, Vector2.zero
+        return true
+    end
+    local pack = getLucide()
+    if not pack then return false end
+    local ok, asset = pcall(pack.GetAsset, icon)
+    if not ok or not asset then
+        warn("NeverUI: no Lucide icon named " .. icon)
+        return false
+    end
+    image.Image, image.ImageRectOffset, image.ImageRectSize = asset.Url, asset.ImageRectOffset, asset.ImageRectSize
+    return true
+end
+
 local function guiParent()
     if type(gethui) == "function" then return gethui() end
     local ok, core = pcall(function()
@@ -650,18 +682,22 @@ function Library:CreateWindow(opts)
         }, tabList)
         corner(tab.Button, 5)
         springy(tab.Button)
-        if icon then
-            new("ImageLabel", {
-                Position = UDim2.fromOffset(8, 7), Size = UDim2.fromOffset(14, 14),
-                BackgroundTransparency = 1, Image = icon, ImageColor3 = C.Accent,
-            }, tab.Button)
-        else
-            local ring = new("Frame", {
-                Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(10, 10), BackgroundTransparency = 1,
-            }, tab.Button)
-            corner(ring, 5)
-            new("UIStroke", { Color = C.Accent, Thickness = 1.5 }, ring)
+        local image = new("ImageLabel", {
+            Position = UDim2.fromOffset(7, 6), Size = UDim2.fromOffset(16, 16),
+            BackgroundTransparency = 1, ImageColor3 = C.Accent, Visible = false,
+        }, tab.Button)
+        -- the ring stays as the fallback when no icon is given or it cannot load
+        local ring = new("Frame", {
+            Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(10, 10), BackgroundTransparency = 1,
+        }, tab.Button)
+        corner(ring, 5)
+        new("UIStroke", { Color = C.Accent, Thickness = 1.5 }, ring)
+        function tab:SetIcon(newIcon)
+            local ok = applyIcon(image, newIcon)
+            image.Visible, ring.Visible = ok, not ok
+            return ok
         end
+        if icon then tab:SetIcon(icon) end
         tab.Text = label(tab.Button, name, UDim2.new(1, -34, 1, 0), UDim2.fromOffset(30, 0))
         tab.Page = new("ScrollingFrame", {
             Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false,
