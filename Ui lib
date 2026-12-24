@@ -217,7 +217,7 @@ function Library:CreateWindow(opts)
     }, main)
     new("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.Stroke }, top)
     local search = new("TextBox", {
-        Position = UDim2.new(1, -254, 0, 10), Size = UDim2.fromOffset(150, 26),
+        Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(160, 26),
         BackgroundColor3 = C.Control, Text = "", PlaceholderText = "Search",
         PlaceholderColor3 = C.Muted, TextColor3 = C.Text, Font = Enum.Font.Gotham,
         TextSize = 12, ClearTextOnFocus = false,
@@ -374,7 +374,7 @@ function Library:CreateWindow(opts)
     end
     connect(search:GetPropertyChangedSignal("Text"), applySearch)
 
-    -- shared by the top bar picker, Dropdown and MultiDropdown
+    -- shared by Dropdown and MultiDropdown
     local function makeDropdown(button, o, multi)
         local options = o.Options or {}
         local selected = {}
@@ -468,17 +468,6 @@ function Library:CreateWindow(opts)
         choose(o.Default)
         commit(true)
         return api
-    end
-
-    if opts.Profiles then
-        local picker = new("TextButton", {
-            Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(120, 26),
-            BackgroundColor3 = C.Control, Text = "",
-        }, top)
-        corner(picker)
-        Window.Profile = makeDropdown(picker, {
-            Options = opts.Profiles, Default = opts.Profiles[1], Callback = opts.OnProfile,
-        }, false)
     end
 
     local function project(camera, aspect, point)
