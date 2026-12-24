@@ -28,8 +28,9 @@ local function new(class, props, parent)
     return obj
 end
 
-local function tween(obj, time, goal, style)
-    local t = TweenService:Create(obj, TweenInfo.new(time, style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out), goal)
+local function tween(obj, time, goal, style, direction, wait_)
+    local info = TweenInfo.new(time, style or Enum.EasingStyle.Quint, direction or Enum.EasingDirection.Out, 0, false, wait_ or 0)
+    local t = TweenService:Create(obj, info, goal)
     t:Play()
     return t
 end
@@ -70,6 +71,18 @@ local function fire(callback, value)
     if callback then task.spawn(callback, value) end
 end
 
+-- squish on press, bounce on release
+local function springy(button)
+    local s = Instance.new("UIScale")
+    s.Parent = button
+    button.InputBegan:Connect(function(input)
+        if isPress(input) then tween(s, 0.1, { Scale = 0.92 }) end
+    end)
+    button.InputEnded:Connect(function()
+        tween(s, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
+    end)
+end
+
 local function guiParent()
     if type(gethui) == "function" then return gethui() end
     local ok, core = pcall(function()
@@ -86,7 +99,7 @@ end
 function Library:CreateWindow(opts)
     opts = opts or {}
     local Window = { Connections = {}, Tabs = {} }
-    local activeDrag, dragInput, current
+    local activeDrag, dragInput, current, release, dialog
 
     local function connect(signal, fn)
         local c = signal:Connect(fn)
@@ -136,12 +149,15 @@ function Library:CreateWindow(opts)
     connect(overlay.Activated, closePopup)
 
     local normalSize = UDim2.fromOffset(620, 430)
-    local full, restore = false, main.Position
+    local full, home = false, main.Position
+    local function resting()
+        return full and UDim2.fromScale(0.5, 0.5) or home
+    end
     local function sizeMain(time)
         local v = overlay.AbsoluteSize
         tween(main, time, {
             Size = full and UDim2.fromOffset(v.X / baseScale - 16, v.Y / baseScale - 16) or normalSize,
-            Position = full and UDim2.fromScale(0.5, 0.5) or restore,
+            Position = resting(),
         })
     end
     connect(overlay:GetPropertyChangedSignal("AbsoluteSize"), function()
@@ -162,8 +178,14 @@ function Library:CreateWindow(opts)
         connect(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), fit)
     end
 
-    local function startDrag(input, fn)
-        activeDrag, dragInput = fn, input
+    local function endDrag()
+        local done = release
+        activeDrag, release = nil, nil
+        if done then done() end
+    end
+    local function startDrag(input, fn, onRelease)
+        endDrag()
+        activeDrag, dragInput, release = fn, input, onRelease
     end
     connect(UIS.InputChanged, function(input)
         if not activeDrag or not isMove(input) then return end
@@ -171,7 +193,7 @@ function Library:CreateWindow(opts)
         activeDrag(input.Position)
     end)
     connect(UIS.InputEnded, function(input)
-        if isPress(input) then activeDrag = nil end
+        if isPress(input) then endDrag() end
     end)
 
     -- sidebar
@@ -229,18 +251,37 @@ function Library:CreateWindow(opts)
     }, main)
 
     local function dragWindow(input)
-        if full or not isPress(input) then return end
+        if full or dialog or not isPress(input) then return end
         closePopup()
-        local start, origin = input.Position, main.Position
+        local start, origin = input.Position, home
         startDrag(input, function(pos)
             local d = pos - start
-            main.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+            home = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+            tween(main, 0.12, { Position = home })
         end)
     end
     local header = new("Frame", { Size = UDim2.new(1, 0, 0, 54), BackgroundTransparency = 1, Active = true }, side)
     connect(top.InputBegan, dragWindow)
     connect(header.InputBegan, dragWindow)
 
+    local swipe, closeDialog
+
+    -- touch: corner line that is swiped down or left to reopen
+    swipe = new("TextButton", {
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -4, 0, 4),
+        Size = UDim2.fromOffset(60, 60), BackgroundTransparency = 1, Text = "", Visible = false, ZIndex = 20,
+    }, gui)
+    local clip = new("Frame", {
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0),
+        Size = UDim2.fromOffset(44, 44), BackgroundTransparency = 1, ClipsDescendants = true,
+    }, swipe)
+    local curve = new("Frame", {
+        Position = UDim2.fromOffset(-38, 6), Size = UDim2.fromOffset(76, 76), BackgroundTransparency = 1,
+    }, clip)
+    corner(curve, 26)
+    new("UIStroke", { Color = C.Text, Thickness = 5, Transparency = 0.25 }, curve)
+
+    local open, token = true, 0
     local toggleKey = opts.ToggleKey or Enum.KeyCode.RightShift
     local env = getgenv and getgenv() or _G
     local HINT_FILE = "NeverUI_hint.txt"
@@ -254,7 +295,7 @@ function Library:CreateWindow(opts)
         end
         local message = "Press " .. toggleKey.Name .. " to open the menu again"
         if UIS.TouchEnabled then
-            message = "Swipe the corner line at the bottom right to open the menu"
+            message = "Swipe the corner line at the top right to open the menu"
         end
         local note = new("Frame", {
             AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, -70),
@@ -274,37 +315,33 @@ function Library:CreateWindow(opts)
         end)
     end
 
-    -- touch: corner line that is swiped up or left to reopen
-    local swipe = new("TextButton", {
-        AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -4, 1, -4),
-        Size = UDim2.fromOffset(60, 60), BackgroundTransparency = 1, Text = "", Visible = false, ZIndex = 20,
-    }, gui)
-    local clip = new("Frame", {
-        AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1),
-        Size = UDim2.fromOffset(44, 44), BackgroundTransparency = 1, ClipsDescendants = true,
-    }, swipe)
-    local curve = new("Frame", {
-        Position = UDim2.fromOffset(-38, -38), Size = UDim2.fromOffset(76, 76), BackgroundTransparency = 1,
-    }, clip)
-    corner(curve, 26)
-    new("UIStroke", { Color = C.Text, Thickness = 5, Transparency = 0.25 }, curve)
-
-    local open, token = true, 0
+    local CORNER = UDim2.new(1, -34, 0, 34)
     local function setOpen(value)
         open, token = value, token + 1
         closePopup()
-        activeDrag = nil
-        swipe.Visible = not open and UIS.TouchEnabled
-        if not open then showHintOnce() end
+        closeDialog()
+        endDrag()
         if open then
-            main.Visible = true
-            scale.Scale = baseScale * 0.9
-            tween(scale, 0.3, { Scale = baseScale }, Enum.EasingStyle.Back)
+            swipe.Visible = false
+            if not main.Visible then
+                main.Position, scale.Scale = CORNER, baseScale * 0.05
+                main.Visible = true
+            end
+            tween(main, 0.5, { Position = resting() })
+            tween(scale, 0.5, { Scale = baseScale }, Enum.EasingStyle.Back)
         else
+            showHintOnce()
             local mine = token
-            tween(scale, 0.15, { Scale = baseScale * 0.9 })
-            task.delay(0.15, function()
-                if mine == token then main.Visible = false end
+            tween(main, 0.4, { Position = CORNER }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+            tween(scale, 0.4, { Scale = baseScale * 0.05 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+            task.delay(0.4, function()
+                if mine ~= token then return end
+                main.Visible = false
+                if UIS.TouchEnabled then
+                    swipe.Position = UDim2.new(1, 56, 0, 4)
+                    swipe.Visible = true
+                    tween(swipe, 0.45, { Position = UDim2.new(1, -4, 0, 4) }, Enum.EasingStyle.Back)
+                end
             end)
         end
     end
@@ -313,7 +350,7 @@ function Library:CreateWindow(opts)
         local start = input.Position
         startDrag(input, function(pos)
             local d = pos - start
-            if d.X < -30 or d.Y < -30 then setOpen(true) end
+            if d.X < -30 or d.Y > 30 then setOpen(true) end
         end)
     end)
 
@@ -327,6 +364,7 @@ function Library:CreateWindow(opts)
         connect(b.MouseEnter, function() tween(b, 0.15, { BackgroundColor3 = C.Off }) end)
         connect(b.MouseLeave, function() tween(b, 0.15, { BackgroundColor3 = C.Control }) end)
         connect(b.Activated, onClick)
+        springy(b)
         return b
     end
     local function mark(parent, w, h, rotation)
@@ -339,17 +377,69 @@ function Library:CreateWindow(opts)
     mark(minimize, 10, 2)
     local maximize = windowButton(-62, function()
         closePopup()
-        if not full then restore = main.Position end
         full = not full
-        sizeMain(0.25)
+        sizeMain(0.45)
     end)
     local square = mark(maximize, 9, 9)
     square.BackgroundTransparency = 1
     new("UIStroke", { Color = C.Text, Thickness = 1.5 }, square)
-    local close = windowButton(-32, function()
-        Window:Destroy()
-        fire(opts.OnClose)
-    end)
+    function closeDialog()
+        local old = dialog
+        if not old then return end
+        dialog = nil
+        old.Interactable = false
+        tween(old, 0.18, { BackgroundTransparency = 1 })
+        tween(old.Card.UIScale, 0.18, { Scale = 0 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+        task.delay(0.18, function() old:Destroy() end)
+    end
+    local function confirmClose()
+        if dialog then return end
+        closePopup()
+        endDrag()
+        dialog = new("TextButton", {
+            Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(), BackgroundTransparency = 1,
+            Text = "", ZIndex = 30,
+        }, main)
+        corner(dialog, 8)
+        local card = new("Frame", {
+            Name = "Card", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(290, 130), BackgroundColor3 = C.Sidebar, Active = true,
+        }, dialog)
+        corner(card, 10)
+        stroke(card)
+        local pop = new("UIScale", { Scale = 0.6 }, card)
+        tween(dialog, 0.3, { BackgroundTransparency = 0.4 })
+        tween(pop, 0.4, { Scale = 1 }, Enum.EasingStyle.Back)
+        local centered = { TextXAlignment = Enum.TextXAlignment.Center }
+        label(card, "Close script?", UDim2.new(1, -20, 0, 18), UDim2.fromOffset(10, 14), centered).Font =
+            Enum.Font.GothamBold
+        label(card, "Are you sure you want to close this script?", UDim2.new(1, -20, 0, 30),
+            UDim2.fromOffset(10, 38), centered).TextWrapped = true
+        local function choice(text, x, color)
+            local b = new("TextButton", {
+                AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(x, 0, 1, -30),
+                Size = UDim2.fromOffset(122, 32), BackgroundColor3 = color, Text = text,
+                TextColor3 = C.Text, Font = Enum.Font.GothamBold, TextSize = 13,
+            }, card)
+            corner(b, 6)
+            springy(b)
+            return b
+        end
+        local yes = choice("Yes", 0.27, Color3.fromRGB(220, 58, 70))
+        local no = choice("No", 0.73, C.Control)
+        stroke(no)
+        no.Activated:Connect(closeDialog)
+        yes.Activated:Connect(function()
+            if not dialog then return end
+            dialog.Interactable = false
+            tween(scale, 0.35, { Scale = 0 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+            task.delay(0.35, function()
+                Window:Destroy()
+                fire(opts.OnClose)
+            end)
+        end)
+    end
+    local close = windowButton(-32, confirmClose)
     mark(close, 13, 2, 45)
     mark(close, 13, 2, -45)
 
@@ -452,6 +542,9 @@ function Library:CreateWindow(opts)
                     TextColor3 = selected[name] and C.Accent or C.Muted,
                     TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
                 }, popup)
+                item.TextTransparency = 1
+                tween(item, 0.25, { TextTransparency = 0 }, Enum.EasingStyle.Quad,
+                    Enum.EasingDirection.Out, math.min(i - 1, 5) * 0.03)
                 item.Activated:Connect(function()
                     if multi then
                         selected[name] = not selected[name] or nil
@@ -533,7 +626,13 @@ function Library:CreateWindow(opts)
             local on = t == tab
             if on and not t.Page.Visible then
                 t.Page.Position = UDim2.fromOffset(0, 14)
-                tween(t.Page, 0.25, { Position = UDim2.new() })
+                tween(t.Page, 0.4, { Position = UDim2.new() })
+                for i, column in ipairs(t.Columns) do
+                    local x, y = i == 1 and 10 or 4, 8 + (t.Top or 0)
+                    column.Position = UDim2.new((i - 1) * 0.5, x + 30, 0, y)
+                    tween(column, 0.45, { Position = UDim2.new((i - 1) * 0.5, x, 0, y) },
+                        Enum.EasingStyle.Quint, Enum.EasingDirection.Out, (i - 1) * 0.07)
+                end
             end
             t.Page.Visible = on
             tween(t.Button, 0.2, { BackgroundTransparency = on and 0 or 1 })
@@ -550,6 +649,7 @@ function Library:CreateWindow(opts)
             BackgroundTransparency = 1, Text = "",
         }, tabList)
         corner(tab.Button, 5)
+        springy(tab.Button)
         if icon then
             new("ImageLabel", {
                 Position = UDim2.fromOffset(8, 7), Size = UDim2.fromOffset(14, 14),
@@ -572,6 +672,7 @@ function Library:CreateWindow(opts)
         connect(tab.Page:GetPropertyChangedSignal("CanvasPosition"), closePopup)
 
         local columns = {}
+        tab.Columns = columns
         for i = 1, 2 do
             columns[i] = new("Frame", {
                 Position = UDim2.new((i - 1) * 0.5, i == 1 and 10 or 4, 0, 8),
@@ -593,7 +694,7 @@ function Library:CreateWindow(opts)
             tab.Top = (tab.Top or 0) + height + 10
             if not o.Height then
                 connect(pages:GetPropertyChangedSignal("AbsoluteSize"), function()
-                    if #tab.Sections > 0 then return end
+                    if #tab.Sections > 0 or math.abs(scale.Scale - baseScale) > 0.001 then return end
                     local fit_ = math.floor(pages.AbsoluteSize.Y / scale.Scale + 0.5) - 16
                     card.Size = UDim2.new(1, -20, 0, math.max(height, fit_))
                 end)
@@ -839,6 +940,7 @@ function Library:CreateWindow(opts)
                 Size = UDim2.fromOffset(52, tabHeight), BackgroundColor3 = C.Control, Text = "",
             }, card)
             corner(pull, 6)
+            springy(pull)
             local arrow = label(pull, "^", UDim2.fromScale(1, 1), nil, {
                 Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Center,
             })
@@ -959,6 +1061,7 @@ function Library:CreateWindow(opts)
                     Font = Enum.Font.GothamMedium, TextSize = 12,
                 }, holder)
                 corner(b)
+                springy(b)
                 connect(b.MouseEnter, function() tween(b, 0.15, { BackgroundColor3 = C.Off }) end)
                 connect(b.MouseLeave, function() tween(b, 0.15, { BackgroundColor3 = C.Control }) end)
                 connect(b.Activated, function()
@@ -983,7 +1086,7 @@ function Library:CreateWindow(opts)
                     tween(knob, time, {
                         BackgroundColor3 = state and C.Text or C.Knob,
                         Position = UDim2.fromOffset(state and 15 or 1, 1),
-                    })
+                    }, Enum.EasingStyle.Back)
                     if o.Flag then Library.Flags[o.Flag] = state end
                     if not silent then fire(o.Callback, state) end
                 end
@@ -1048,7 +1151,10 @@ function Library:CreateWindow(opts)
                 end
                 connect(hit.InputBegan, function(input)
                     if isPress(input) then
-                        startDrag(input, fromPos)
+                        startDrag(input, fromPos, function()
+                            tween(knob, 0.3, { Size = UDim2.fromOffset(10, 10) }, Enum.EasingStyle.Back)
+                        end)
+                        tween(knob, 0.2, { Size = UDim2.fromOffset(15, 15) }, Enum.EasingStyle.Back)
                         fromPos(input.Position)
                     end
                 end)
