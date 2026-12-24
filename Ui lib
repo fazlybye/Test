@@ -135,6 +135,19 @@ function Library:CreateWindow(opts)
     end
     connect(overlay.Activated, closePopup)
 
+    local normalSize = UDim2.fromOffset(620, 430)
+    local full, restore = false, main.Position
+    local function sizeMain(time)
+        local v = overlay.AbsoluteSize
+        tween(main, time, {
+            Size = full and UDim2.fromOffset(v.X / baseScale - 16, v.Y / baseScale - 16) or normalSize,
+            Position = full and UDim2.fromScale(0.5, 0.5) or restore,
+        })
+    end
+    connect(overlay:GetPropertyChangedSignal("AbsoluteSize"), function()
+        if full then sizeMain(0) end
+    end)
+
     local function fit()
         local cam = Workspace.CurrentCamera
         if not cam then return end
@@ -142,6 +155,7 @@ function Library:CreateWindow(opts)
         baseScale = math.clamp(math.min(v.X / 660, v.Y / 500), 0.5, 1)
         scale.Scale = baseScale
         closePopup()
+        if full then sizeMain(0) end
     end
     fit()
     if Workspace.CurrentCamera then
@@ -203,7 +217,7 @@ function Library:CreateWindow(opts)
     }, main)
     new("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.Stroke }, top)
     local search = new("TextBox", {
-        Position = UDim2.new(1, -172, 0, 10), Size = UDim2.fromOffset(160, 26),
+        Position = UDim2.new(1, -254, 0, 10), Size = UDim2.fromOffset(150, 26),
         BackgroundColor3 = C.Control, Text = "", PlaceholderText = "Search",
         PlaceholderColor3 = C.Muted, TextColor3 = C.Text, Font = Enum.Font.Gotham,
         TextSize = 12, ClearTextOnFocus = false,
@@ -214,20 +228,74 @@ function Library:CreateWindow(opts)
         BackgroundTransparency = 1,
     }, main)
 
-    connect(top.InputBegan, function(input)
-        if not isPress(input) then return end
+    local function dragWindow(input)
+        if full or not isPress(input) then return end
         closePopup()
         local start, origin = input.Position, main.Position
         startDrag(input, function(pos)
             local d = pos - start
             main.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
         end)
-    end)
+    end
+    local header = new("Frame", { Size = UDim2.new(1, 0, 0, 54), BackgroundTransparency = 1, Active = true }, side)
+    connect(top.InputBegan, dragWindow)
+    connect(header.InputBegan, dragWindow)
+
+    local toggleKey = opts.ToggleKey or Enum.KeyCode.RightShift
+    local env = getgenv and getgenv() or _G
+    local HINT_FILE = "NeverUI_hint.txt"
+    local function showHintOnce()
+        if env.NeverUIHintShown then return end
+        env.NeverUIHintShown = true
+        if type(isfile) == "function" and type(writefile) == "function" then
+            local ok, seen = pcall(isfile, HINT_FILE)
+            if ok and seen then return end
+            pcall(writefile, HINT_FILE, "shown")
+        end
+        local message = "Press " .. toggleKey.Name .. " to open the menu again"
+        if UIS.TouchEnabled then
+            message = "Swipe the corner line at the bottom right to open the menu"
+        end
+        local note = new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, -70),
+            Size = UDim2.fromOffset(300, 54), BackgroundColor3 = C.Sidebar, ZIndex = 20,
+        }, gui)
+        corner(note, 8)
+        stroke(note)
+        label(note, "Menu minimized", UDim2.new(1, -20, 0, 16), UDim2.fromOffset(10, 8),
+            { Font = Enum.Font.GothamBold, TextColor3 = C.Accent })
+        label(note, message, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, 26),
+            { TextSize = 11, TextWrapped = true })
+        tween(note, 0.35, { Position = UDim2.new(0.5, 0, 0, 16) })
+        task.delay(5, function()
+            if not note.Parent then return end
+            tween(note, 0.3, { Position = UDim2.new(0.5, 0, 0, -70) })
+            task.delay(0.3, function() note:Destroy() end)
+        end)
+    end
+
+    -- touch: corner line that is swiped up or left to reopen
+    local swipe = new("TextButton", {
+        AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -4, 1, -4),
+        Size = UDim2.fromOffset(60, 60), BackgroundTransparency = 1, Text = "", Visible = false, ZIndex = 20,
+    }, gui)
+    local clip = new("Frame", {
+        AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1),
+        Size = UDim2.fromOffset(44, 44), BackgroundTransparency = 1, ClipsDescendants = true,
+    }, swipe)
+    local curve = new("Frame", {
+        Position = UDim2.fromOffset(-38, -38), Size = UDim2.fromOffset(76, 76), BackgroundTransparency = 1,
+    }, clip)
+    corner(curve, 26)
+    new("UIStroke", { Color = C.Text, Thickness = 5, Transparency = 0.25 }, curve)
+
     local open, token = true, 0
     local function setOpen(value)
         open, token = value, token + 1
         closePopup()
         activeDrag = nil
+        swipe.Visible = not open and UIS.TouchEnabled
+        if not open then showHintOnce() end
         if open then
             main.Visible = true
             scale.Scale = baseScale * 0.9
@@ -240,8 +308,53 @@ function Library:CreateWindow(opts)
             end)
         end
     end
+    connect(swipe.InputBegan, function(input)
+        if not isPress(input) then return end
+        local start = input.Position
+        startDrag(input, function(pos)
+            local d = pos - start
+            if d.X < -30 or d.Y < -30 then setOpen(true) end
+        end)
+    end)
+
+    -- minimize, full screen and close, drawn from frames
+    local function windowButton(x, onClick)
+        local b = new("TextButton", {
+            Position = UDim2.new(1, x, 0, 11), Size = UDim2.fromOffset(24, 24),
+            BackgroundColor3 = C.Control, Text = "",
+        }, top)
+        corner(b, 5)
+        connect(b.MouseEnter, function() tween(b, 0.15, { BackgroundColor3 = C.Off }) end)
+        connect(b.MouseLeave, function() tween(b, 0.15, { BackgroundColor3 = C.Control }) end)
+        connect(b.Activated, onClick)
+        return b
+    end
+    local function mark(parent, w, h, rotation)
+        return new("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(w, h), Rotation = rotation or 0, BackgroundColor3 = C.Text,
+        }, parent)
+    end
+    local minimize = windowButton(-92, function() setOpen(false) end)
+    mark(minimize, 10, 2)
+    local maximize = windowButton(-62, function()
+        closePopup()
+        if not full then restore = main.Position end
+        full = not full
+        sizeMain(0.25)
+    end)
+    local square = mark(maximize, 9, 9)
+    square.BackgroundTransparency = 1
+    new("UIStroke", { Color = C.Text, Thickness = 1.5 }, square)
+    local close = windowButton(-32, function()
+        Window:Destroy()
+        fire(opts.OnClose)
+    end)
+    mark(close, 13, 2, 45)
+    mark(close, 13, 2, -45)
+
     connect(UIS.InputBegan, function(input, processed)
-        if not processed and input.KeyCode == (opts.ToggleKey or Enum.KeyCode.RightShift) then
+        if not processed and input.KeyCode == toggleKey then
             setOpen(not open)
         end
     end)
@@ -489,6 +602,13 @@ function Library:CreateWindow(opts)
             corner(card, 8)
             stroke(card)
             tab.Top = (tab.Top or 0) + height + 10
+            if not o.Height then
+                connect(pages:GetPropertyChangedSignal("AbsoluteSize"), function()
+                    if #tab.Sections > 0 then return end
+                    local fit_ = math.floor(pages.AbsoluteSize.Y / scale.Scale + 0.5) - 16
+                    card.Size = UDim2.new(1, -20, 0, math.max(height, fit_))
+                end)
+            end
             for i, column in ipairs(columns) do
                 column.Position = UDim2.new((i - 1) * 0.5, i == 1 and 10 or 4, 0, 8 + tab.Top)
             end
