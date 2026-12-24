@@ -368,6 +368,62 @@ function Library:CreateWindow(opts)
         }, false)
     end
 
+    local function project(camera, aspect, point)
+        local rel = camera.CFrame:PointToObjectSpace(point)
+        if rel.Z > -0.1 then return nil end
+        local k = -rel.Z * math.tan(math.rad(camera.FieldOfView / 2)) * 2
+        return Vector2.new(0.5 + rel.X / (k * aspect), 0.5 - rel.Y / k)
+    end
+
+    -- viewport holding an anchored copy of the local avatar, root at the origin
+    local function avatarView(parent, onChange)
+        local view = new("ViewportFrame", {
+            Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.Window, ClipsDescendants = true,
+            Ambient = Color3.fromRGB(190, 190, 200), LightColor = Color3.new(1, 1, 1),
+            LightDirection = Vector3.new(-1, -1, 1),
+        }, parent)
+        corner(view, 6)
+        local stage = { View = view, World = new("WorldModel", {}, view) }
+        stage.Camera = new("Camera", { FieldOfView = 30 }, view)
+        view.CurrentCamera = stage.Camera
+
+        function stage.Load()
+            local character = Players.LocalPlayer.Character
+            if not view.Parent or not character or not character:FindFirstChild("HumanoidRootPart") then return end
+            local was = character.Archivable
+            character.Archivable = true
+            local clone = character:Clone()
+            character.Archivable = was
+            if not clone then return end
+            for _, d in ipairs(clone:GetDescendants()) do
+                if d:IsA("LuaSourceContainer") then
+                    d:Destroy()
+                elseif d:IsA("BasePart") then
+                    d.Anchored = true
+                end
+            end
+            local root = clone:FindFirstChild("HumanoidRootPart")
+            if not root then clone:Destroy() return end
+            local humanoid = clone:FindFirstChildOfClass("Humanoid")
+            if humanoid then humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end
+            clone.PrimaryPart = root
+            clone:PivotTo(CFrame.new())
+            if stage.Model then stage.Model:Destroy() end
+            clone.Parent = stage.World
+            stage.Model = clone
+            local cf, size = clone:GetBoundingBox()
+            stage.Center, stage.Extents = cf.Position, size
+            onChange()
+        end
+
+        local function reload() task.delay(1, stage.Load) end
+        connect(Players.LocalPlayer.CharacterAdded, reload)
+        connect(Players.LocalPlayer.CharacterAppearanceLoaded, reload)
+        connect(view:GetPropertyChangedSignal("AbsoluteSize"), onChange)
+        task.spawn(stage.Load)
+        return stage
+    end
+
     local function selectTab(tab)
         closePopup()
         current = tab
@@ -421,6 +477,342 @@ function Library:CreateWindow(opts)
                 BackgroundTransparency = 1,
             }, tab.Page)
             list(columns[i], 10)
+        end
+
+        function tab:AddReachPreview(o)
+            o = o or {}
+            local height, barHeight, tabHeight = o.Height or 368, 108, 18
+            local card = new("Frame", {
+                Position = UDim2.fromOffset(10, 8 + (tab.Top or 0)), Size = UDim2.new(1, -20, 0, height),
+                BackgroundColor3 = C.Section, ClipsDescendants = true,
+            }, tab.Page)
+            corner(card, 8)
+            stroke(card)
+            tab.Top = (tab.Top or 0) + height + 10
+            for i, column in ipairs(columns) do
+                column.Position = UDim2.new((i - 1) * 0.5, i == 1 and 10 or 4, 0, 8 + tab.Top)
+            end
+
+            local AXES = { Vector3.xAxis, Vector3.yAxis, Vector3.zAxis }
+            local TINT = { Color3.fromRGB(235, 80, 80), Color3.fromRGB(80, 220, 110), C.Accent }
+            local boxSize, offset = o.Size or Vector3.new(6, 6, 6), o.Offset or Vector3.zero
+            local frameSize = boxSize -- camera framing stays put while resizing
+            local enabled, selected, mode, opened = o.Default == true, false, "Move", false
+            local yaw, pitch = math.rad(25), math.rad(12)
+            local stage, screen, draw, block, toolbar, toggleTrack, toggleKnob
+            local edges, handles, stems, points, boxes, modeButtons = {}, {}, {}, {}, {}, {}
+            local rect
+            local roundings = {}
+            local grow = new("NumberValue", { Value = enabled and 1 or 0 }, card)
+
+            local function setLine(line, a, b, size, thickness)
+                -- clip to the preview: Roblox does not clip rotated frames
+                local d, t0, t1 = b - a, 0, 1
+                for _, e in ipairs({ { -d.X, a.X }, { d.X, 1 - a.X }, { -d.Y, a.Y }, { d.Y, 1 - a.Y } }) do
+                    if e[1] == 0 then
+                        if e[2] < 0 then t1 = -1 end
+                    elseif e[1] < 0 then
+                        t0 = math.max(t0, e[2] / e[1])
+                    else
+                        t1 = math.min(t1, e[2] / e[1])
+                    end
+                end
+                line.Visible = t0 <= t1
+                if not line.Visible then return end
+                local p, q = a + d * t0, a + d * t1
+                local px = (q - p) * size
+                line.Position = UDim2.fromScale((p.X + q.X) / 2, (p.Y + q.Y) / 2)
+                line.Size = UDim2.fromOffset(px.Magnitude / scale.Scale, thickness)
+                line.Rotation = math.deg(math.atan2(px.Y, px.X))
+            end
+
+            local function update()
+                if not draw then return end
+                draw.Visible = false
+                if block then block.Transparency = 1 end
+                toolbar.Visible = enabled and selected
+                rect = nil
+                if not stage.Model then return end
+                local view, camera = stage.View, stage.Camera
+                local size = view.AbsoluteSize
+                if size.X <= 0 or size.Y <= 0 then return end
+                local aspect = size.X / size.Y
+                local half = math.tan(math.rad(camera.FieldOfView / 2))
+                local need = math.max(stage.Extents.Y, frameSize.Y) + 2
+                local distance = need / (2 * half * 0.8) + math.max(frameSize.X, frameSize.Z) / 2
+                local turn = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
+                camera.CFrame = CFrame.lookAt(stage.Center + turn * Vector3.new(0, 0, -distance), stage.Center)
+
+                local shown = boxSize * grow.Value
+                if grow.Value <= 0.01 then return end
+                draw.Visible = true
+                block.Size, block.CFrame, block.Transparency = shown, CFrame.new(offset), 0.75
+
+                local corners, lo, hi = {}, Vector2.new(math.huge, math.huge), Vector2.new(-math.huge, -math.huge)
+                for i = 0, 7 do
+                    local sign = Vector3.new(i % 2, math.floor(i / 2) % 2, math.floor(i / 4)) * 2 - Vector3.one
+                    local at = project(camera, aspect, offset + shown * sign / 2)
+                    corners[i] = at
+                    if at then lo, hi = lo:Min(at), hi:Max(at) end
+                end
+                if lo.X <= hi.X then rect = { lo * size, hi * size } end
+                for _, edge in ipairs(edges) do
+                    local a, b = corners[edge.From], corners[edge.To]
+                    if a and b then
+                        setLine(edge.Line, a, b, size, selected and 2 or 1)
+                        edge.Line.BackgroundColor3 = selected and C.Text or C.Accent
+                    else
+                        edge.Line.Visible = false
+                    end
+                end
+
+                local origin = project(camera, aspect, offset)
+                for i, axis in ipairs(AXES) do
+                    local reach = ({ boxSize.X, boxSize.Y, boxSize.Z })[i] / 2 + 1
+                    local tip = project(camera, aspect, offset + axis * reach)
+                    local unit = project(camera, aspect, offset + axis)
+                    local ok = selected and origin and tip and unit
+                    handles[i].Visible, stems[i].Visible = false, false
+                    points[i] = nil
+                    if ok then
+                        setLine(stems[i], origin, tip, size, 2)
+                        if tip.X >= 0 and tip.X <= 1 and tip.Y >= 0 and tip.Y <= 1 then
+                            handles[i].Visible = true
+                            handles[i].Position = UDim2.fromScale(tip.X, tip.Y)
+                            roundings[i].CornerRadius = UDim.new(0, mode == "Move" and 7 or 2)
+                            points[i] = { At = tip * size, PerStud = (unit - origin) * size }
+                        end
+                    end
+                end
+            end
+
+            local function changed()
+                for _, b in ipairs(boxes) do
+                    local v = b.Kind == "Size" and boxSize or offset
+                    b.Box.Text = string.format("%g", ({ v.X, v.Y, v.Z })[b.Axis])
+                end
+                if o.Flag then Library.Flags[o.Flag] = { Enabled = enabled, Size = boxSize, Offset = offset } end
+                update()
+            end
+            local function emit()
+                changed()
+                if o.Callback then task.spawn(o.Callback, enabled, boxSize, offset) end
+            end
+
+            local function withAxis(v, i, value)
+                local t = { v.X, v.Y, v.Z }
+                t[i] = value
+                return Vector3.new(t[1], t[2], t[3])
+            end
+            local function setValue(kind, i, value)
+                value = tonumber(value)
+                if not value or value ~= value or math.abs(value) > 2048 then return false end
+                value = math.floor(value * 10 + 0.5) / 10
+                if kind == "Size" then
+                    boxSize = withAxis(boxSize, i, math.clamp(value, 0.1, 2048))
+                else
+                    offset = withAxis(offset, i, value)
+                end
+                return true
+            end
+
+            screen = new("Frame", {
+                Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -tabHeight - 6),
+                BackgroundTransparency = 1,
+            }, card)
+            stage = avatarView(screen, update)
+            block = new("Part", {
+                Anchored = true, Color = C.Accent, Material = Enum.Material.SmoothPlastic, Transparency = 1,
+            }, stage.World)
+            draw = new("Frame", {
+                Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 2,
+            }, screen)
+            local function line(color)
+                return new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = color }, draw)
+            end
+            for i = 0, 7 do
+                for _, bit in ipairs({ 1, 2, 4 }) do
+                    if math.floor(i / bit) % 2 == 0 then
+                        table.insert(edges, { From = i, To = i + bit, Line = line(C.Accent) })
+                    end
+                end
+            end
+            for i, name in ipairs({ "X", "Y", "Z" }) do
+                stems[i] = line(TINT[i])
+                handles[i] = label(draw, name, UDim2.fromOffset(14, 14), nil, {
+                    AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 0, BackgroundColor3 = TINT[i],
+                    Font = Enum.Font.GothamBold, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Center,
+                })
+                roundings[i] = new("UICorner", {}, handles[i])
+            end
+
+            local hit = new("TextButton", {
+                Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 3,
+            }, screen)
+
+            -- move / resize bar, drawn from frames so no asset ids are needed
+            toolbar = new("Frame", {
+                Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(68, 34),
+                BackgroundColor3 = C.Sidebar, Visible = false, ZIndex = 4, Active = true,
+            }, screen)
+            corner(toolbar, 6)
+            stroke(toolbar)
+            local function piece(parent, x, y, w, h, rotation)
+                return new("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y),
+                    Size = UDim2.fromOffset(w, h), Rotation = rotation or 0, BackgroundColor3 = C.Text,
+                }, parent)
+            end
+            for i, name in ipairs({ "Move", "Resize" }) do
+                local b = new("TextButton", {
+                    Position = UDim2.fromOffset(4 + (i - 1) * 32, 3), Size = UDim2.fromOffset(28, 28),
+                    BackgroundColor3 = name == mode and C.Accent or C.Control, Text = "",
+                }, toolbar)
+                corner(b, 5)
+                modeButtons[name] = b
+                if name == "Move" then
+                    piece(b, 14, 14, 16, 2)
+                    piece(b, 14, 14, 2, 16)
+                    for _, p in ipairs({ { 6, 14 }, { 22, 14 }, { 14, 6 }, { 14, 22 } }) do
+                        piece(b, p[1], p[2], 4, 4, 45)
+                    end
+                else
+                    piece(b, 14, 14, 17, 2, -45)
+                    piece(b, 20, 8, 6, 6)
+                    piece(b, 8, 20, 6, 6)
+                end
+                connect(b.Activated, function()
+                    mode = name
+                    for key, other in pairs(modeButtons) do
+                        tween(other, 0.15, { BackgroundColor3 = key == mode and C.Accent or C.Control })
+                    end
+                    update()
+                end)
+            end
+
+            connect(hit.InputBegan, function(input)
+                if not isPress(input) then return end
+                local start = Vector2.new(input.Position.X, input.Position.Y)
+                local at = start - stage.View.AbsolutePosition
+                local function inside(lo, hi)
+                    return at.X >= lo.X and at.X <= hi.X and at.Y >= lo.Y and at.Y <= hi.Y
+                end
+                if toolbar.Visible then
+                    local lo = toolbar.AbsolutePosition - stage.View.AbsolutePosition
+                    if inside(lo, lo + toolbar.AbsoluteSize) then return end
+                end
+                for i, point in pairs(points) do
+                    local v = point.PerStud
+                    if enabled and selected and (at - point.At).Magnitude <= 14 * scale.Scale and v:Dot(v) > 1 then
+                        local kind = mode == "Move" and "Offset" or "Size"
+                        local source = kind == "Size" and boxSize or offset
+                        local base = ({ source.X, source.Y, source.Z })[i]
+                        local factor = kind == "Size" and 2 or 1
+                        startDrag(input, function(pos)
+                            local d = Vector2.new(pos.X, pos.Y) - start
+                            if setValue(kind, i, base + d:Dot(v) / v:Dot(v) * factor) then emit() end
+                        end)
+                        return
+                    end
+                end
+                selected = enabled and rect ~= nil and inside(rect[1], rect[2])
+                update()
+                local startYaw, startPitch = yaw, pitch
+                startDrag(input, function(pos)
+                    yaw = startYaw - (pos.X - start.X) * 0.01
+                    pitch = math.clamp(startPitch + (pos.Y - start.Y) * 0.01, -1.2, 1.2)
+                    update()
+                end)
+            end)
+
+            local pull = new("TextButton", {
+                AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 0),
+                Size = UDim2.fromOffset(52, tabHeight), BackgroundColor3 = C.Control, Text = "",
+            }, card)
+            corner(pull, 6)
+            local arrow = label(pull, "^", UDim2.fromScale(1, 1), nil, {
+                Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Center,
+            })
+            local drawer = new("Frame", {
+                Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, barHeight),
+                BackgroundColor3 = C.Sidebar, Active = true,
+            }, card)
+            local function heading(text, x)
+                label(drawer, text, UDim2.new(0.3, 0, 0, 16), UDim2.new(x, 0, 0, 6),
+                    { Font = Enum.Font.GothamBold })
+            end
+            heading("Reach", 0.04)
+            heading("Size", 0.34)
+            heading("Offset", 0.67)
+
+            toggleTrack = new("TextButton", {
+                Position = UDim2.new(0.04, 0, 0, 34), Size = UDim2.fromOffset(40, 20), Text = "",
+            }, drawer)
+            corner(toggleTrack, 10)
+            toggleKnob = new("Frame", { Size = UDim2.fromOffset(16, 16), BackgroundColor3 = C.Text }, toggleTrack)
+            corner(toggleKnob, 8)
+            local function paintToggle(time)
+                tween(toggleTrack, time, { BackgroundColor3 = enabled and C.Accent or C.Off })
+                tween(toggleKnob, time, { Position = UDim2.fromOffset(enabled and 22 or 2, 2) })
+            end
+            local function setEnabled(value)
+                enabled = value == true
+                if not enabled then selected = false end
+                paintToggle(0.2)
+                tween(grow, 0.25, { Value = enabled and 1 or 0 })
+            end
+            connect(toggleTrack.Activated, function()
+                setEnabled(not enabled)
+                emit()
+            end)
+
+            for column, kind in ipairs({ "Size", "Offset" }) do
+                local x = column == 1 and 0.34 or 0.67
+                for i, name in ipairs({ "X", "Y", "Z" }) do
+                    local y = 26 + (i - 1) * 25
+                    label(drawer, name, UDim2.fromOffset(12, 20), UDim2.new(x, 0, 0, y), { TextColor3 = TINT[i] })
+                    local input = new("TextBox", {
+                        Position = UDim2.new(x, 16, 0, y), Size = UDim2.new(0.3, -26, 0, 20),
+                        BackgroundColor3 = C.Control, TextColor3 = C.Text, Font = Enum.Font.Gotham,
+                        TextSize = 11, ClearTextOnFocus = false, Text = "",
+                    }, drawer)
+                    corner(input)
+                    table.insert(boxes, { Box = input, Kind = kind, Axis = i })
+                    connect(input.FocusLost, function()
+                        if setValue(kind, i, input.Text) then emit() else changed() end
+                    end)
+                end
+            end
+
+            connect(pull.Activated, function()
+                opened = not opened
+                local lift = opened and barHeight or 0
+                tween(drawer, 0.25, { Position = UDim2.new(0, 0, 1, -lift) })
+                tween(pull, 0.25, { Position = UDim2.new(0.5, 0, 1, -lift) })
+                tween(screen, 0.25, { Size = UDim2.new(1, -12, 1, -tabHeight - 6 - lift) })
+                tween(arrow, 0.25, { Rotation = opened and 180 or 0 })
+            end)
+            connect(grow.Changed, update)
+
+            local api = {}
+            function api:Get() return enabled, boxSize, offset end
+            function api:Set(values)
+                if values.Size then
+                    for i, n in ipairs({ values.Size.X, values.Size.Y, values.Size.Z }) do setValue("Size", i, n) end
+                    frameSize = boxSize
+                end
+                if values.Offset then
+                    for i, n in ipairs({ values.Offset.X, values.Offset.Y, values.Offset.Z }) do
+                        setValue("Offset", i, n)
+                    end
+                end
+                if values.Enabled ~= nil then setEnabled(values.Enabled) end
+                emit()
+            end
+
+            paintToggle(0)
+            changed()
+            return api
         end
 
         function tab:AddSection(title, side_)
@@ -593,135 +985,118 @@ function Library:CreateWindow(opts)
 
             function section:AddPreview(o)
                 o = o or {}
-                local name = o.Name or "Preview"
-                local holder = row(name, o.Height or 220)
-                local view = new("ViewportFrame", {
-                    Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -16, 1, -16),
-                    BackgroundColor3 = C.Window, Ambient = Color3.fromRGB(190, 190, 200),
-                    LightColor = Color3.new(1, 1, 1), LightDirection = Vector3.new(-1, -1, 1),
-                    ClipsDescendants = true,
+                local holder = row(o.Name or "Preview", o.Height or 220)
+                local screen = new("Frame", {
+                    Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -16, 1, -16), BackgroundTransparency = 1,
                 }, holder)
-                corner(view, 6)
-                local world = new("WorldModel", {}, view)
-                local camera = new("Camera", { FieldOfView = 30 }, view)
-                view.CurrentCamera = camera
-                -- sibling of the viewport so the ESP drawing sits on top of the avatar
-                local draw = new("Frame", {
-                    Position = view.Position, Size = view.Size, BackgroundTransparency = 1,
-                    ClipsDescendants = true, ZIndex = 2,
-                }, holder)
-
-                local color = o.Color or C.Accent
+                local style = {
+                    Color = o.Color or C.Accent, TextColor = C.Text, TextSize = 11, Thickness = 1,
+                    BoxStyle = "Full", Fill = false, FillTransparency = 0.8, HealthSide = "Left",
+                    NameText = Players.LocalPlayer.DisplayName, DistanceText = "100 studs", Background = C.Window,
+                }
+                for k, v in pairs(o.Style or {}) do style[k] = v end
                 local flags = {}
                 for _, key in ipairs({ "Box", "Name", "Health", "Distance", "Tracer" }) do
                     flags[key] = o[key] ~= false
                 end
-                local health = 100
-
-                local box = new("Frame", { BackgroundTransparency = 1 }, draw)
-                local outline = new("UIStroke", { Thickness = 1, Color = color }, box)
-                local function tag(text)
-                    return label(draw, text, UDim2.fromOffset(160, 14), nil, {
-                        AnchorPoint = Vector2.new(0.5, 0), TextSize = 11, TextStrokeTransparency = 0.4,
-                        TextXAlignment = Enum.TextXAlignment.Center,
-                    })
-                end
-                local nameTag = tag(Players.LocalPlayer.DisplayName)
-                local distanceTag = tag(o.DistanceText or "100 studs")
-                local barBack = new("Frame", { AnchorPoint = Vector2.new(1, 0), BackgroundColor3 = Color3.new() }, draw)
-                local bar = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1) }, barBack)
-                local tracer = new("Frame", { AnchorPoint = Vector2.new(0.5, 0), BackgroundColor3 = color }, draw)
-
-                local model, center, extents
-                local yaw = 0
-
-                local function paint(time)
-                    local ready = model ~= nil
-                    box.Visible = ready and flags.Box
-                    nameTag.Visible = ready and flags.Name
-                    distanceTag.Visible = ready and flags.Distance
-                    barBack.Visible = ready and flags.Health
-                    tracer.Visible = ready and flags.Tracer
-                    local a = health / 100
-                    local hp = Color3.fromRGB(235, 70, 70):Lerp(Color3.fromRGB(80, 220, 110), a)
-                    tween(bar, time, { Size = UDim2.fromScale(1, a), BackgroundColor3 = hp })
-                    tween(outline, time, { Color = color })
-                    tween(tracer, time, { BackgroundColor3 = color })
-                end
+                local health, yaw = 100, 0
+                local stage, draw, box, nameTag, distanceTag, barBack, bar, tracer
+                local corners = {}
 
                 local function update()
-                    local size = view.AbsoluteSize
-                    if not model or size.X <= 0 or size.Y <= 0 then return end
+                    if not stage or not stage.Model then return end
+                    local view, camera = stage.View, stage.Camera
+                    local size, center, extents = view.AbsoluteSize, stage.Center, stage.Extents
+                    if size.X <= 0 or size.Y <= 0 then return end
                     local half = math.tan(math.rad(camera.FieldOfView / 2))
                     local distance = extents.Y / (2 * half * 0.68) + math.max(extents.X, extents.Z) / 2
-                    local offset = CFrame.Angles(0, yaw, 0) * Vector3.new(0, 0, -distance)
-                    camera.CFrame = CFrame.lookAt(center + offset, center)
+                    camera.CFrame = CFrame.lookAt(center + CFrame.Angles(0, yaw, 0) * Vector3.new(0, 0, -distance), center)
 
-                    local aspect = size.X / size.Y
                     local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
                     for x = -1, 1, 2 do
                         for y = -1, 1, 2 do
                             for z = -1, 1, 2 do
-                                local corner3 = center + Vector3.new(x * extents.X, y * extents.Y, z * extents.Z) / 2
-                                local rel = camera.CFrame:PointToObjectSpace(corner3)
-                                local depth = -rel.Z
-                                if depth > 0 then
-                                    local sx = 0.5 + rel.X / (depth * half * aspect) / 2
-                                    local sy = 0.5 - rel.Y / (depth * half) / 2
-                                    minX, maxX = math.min(minX, sx), math.max(maxX, sx)
-                                    minY, maxY = math.min(minY, sy), math.max(maxY, sy)
+                                local point = center + Vector3.new(x * extents.X, y * extents.Y, z * extents.Z) / 2
+                                local at = project(camera, size.X / size.Y, point)
+                                if at then
+                                    minX, maxX = math.min(minX, at.X), math.max(maxX, at.X)
+                                    minY, maxY = math.min(minY, at.Y), math.max(maxY, at.Y)
                                 end
                             end
                         end
                     end
                     if minX > maxX then return end
-                    local mid = (minX + maxX) / 2
+                    local mid, right = (minX + maxX) / 2, style.HealthSide == "Right"
                     box.Position = UDim2.fromScale(minX, minY)
                     box.Size = UDim2.fromScale(maxX - minX, maxY - minY)
-                    nameTag.Position = UDim2.new(mid, 0, minY, -16)
+                    nameTag.Position = UDim2.new(mid, 0, minY, -style.TextSize - 5)
                     distanceTag.Position = UDim2.new(mid, 0, maxY, 2)
-                    barBack.Position = UDim2.new(minX, -4, minY, 0)
+                    barBack.Position = UDim2.new(right and maxX or minX, right and 7 or -4, minY, 0)
                     barBack.Size = UDim2.new(0, 3, maxY - minY, 0)
                     tracer.Position = UDim2.fromScale(mid, maxY)
-                    tracer.Size = UDim2.new(0, 1, math.max(1 - maxY, 0), 0)
+                    tracer.Size = UDim2.new(0, style.Thickness, math.max(1 - maxY, 0), 0)
                 end
 
-                local function load()
-                    local character = Players.LocalPlayer.Character
-                    if not view.Parent or not character or not character:FindFirstChild("HumanoidRootPart") then return end
-                    local was = character.Archivable
-                    character.Archivable = true
-                    local clone = character:Clone()
-                    character.Archivable = was
-                    if not clone then return end
-                    for _, d in ipairs(clone:GetDescendants()) do
-                        if d:IsA("LuaSourceContainer") then
-                            d:Destroy()
-                        elseif d:IsA("BasePart") then
-                            d.Anchored = true
+                local function paint()
+                    local ready = stage.Model ~= nil
+                    local full = style.BoxStyle ~= "Corner"
+                    stage.View.BackgroundColor3 = style.Background
+                    box.Visible = ready and flags.Box
+                    box.BackgroundColor3 = style.Color
+                    box.BackgroundTransparency = style.Fill and style.FillTransparency or 1
+                    local edge = box:FindFirstChildOfClass("UIStroke")
+                    edge.Enabled, edge.Color, edge.Thickness = full, style.Color, style.Thickness
+                    for _, piece in ipairs(corners) do
+                        piece.Frame.Visible = not full
+                        piece.Frame.BackgroundColor3 = style.Color
+                        piece.Frame.Size = piece.Flat and UDim2.new(0.25, 0, 0, style.Thickness)
+                            or UDim2.new(0, style.Thickness, 0.18, 0)
+                    end
+                    nameTag.Visible, distanceTag.Visible = ready and flags.Name, ready and flags.Distance
+                    nameTag.Text, distanceTag.Text = style.NameText, style.DistanceText
+                    for _, t in ipairs({ nameTag, distanceTag }) do
+                        t.TextColor3, t.TextSize = style.TextColor, style.TextSize
+                        t.Size = UDim2.fromOffset(160, style.TextSize + 3)
+                    end
+                    barBack.Visible, tracer.Visible = ready and flags.Health, ready and flags.Tracer
+                    local a = health / 100
+                    tween(bar, 0.2, {
+                        Size = UDim2.fromScale(1, a),
+                        BackgroundColor3 = Color3.fromRGB(235, 70, 70):Lerp(Color3.fromRGB(80, 220, 110), a),
+                    })
+                    tracer.BackgroundColor3 = style.Color
+                    update()
+                end
+
+                local function refresh()
+                    if draw then paint() end
+                end
+                stage = avatarView(screen, refresh)
+                draw = new("Frame", {
+                    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 2,
+                }, screen)
+                box = new("Frame", {}, draw)
+                new("UIStroke", {}, box)
+                for x = 0, 1 do
+                    for y = 0, 1 do
+                        for _, flat in ipairs({ true, false }) do
+                            local frame = new("Frame", {
+                                AnchorPoint = Vector2.new(x, y), Position = UDim2.fromScale(x, y),
+                            }, box)
+                            table.insert(corners, { Frame = frame, Flat = flat })
                         end
                     end
-                    local root = clone:FindFirstChild("HumanoidRootPart")
-                    if not root then clone:Destroy() return end
-                    local humanoid = clone:FindFirstChildOfClass("Humanoid")
-                    if humanoid then humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end
-                    clone.PrimaryPart = root
-                    clone:PivotTo(CFrame.new())
-                    if model then model:Destroy() end
-                    clone.Parent = world
-                    model = clone
-                    local cf, sizes = clone:GetBoundingBox()
-                    center, extents = cf.Position, sizes
-                    update()
-                    paint(0)
                 end
-
-                local function reload()
-                    task.delay(1, load)
+                local function tag()
+                    return label(draw, "", UDim2.fromOffset(160, 14), nil, {
+                        AnchorPoint = Vector2.new(0.5, 0), TextStrokeTransparency = 0.4,
+                        TextXAlignment = Enum.TextXAlignment.Center,
+                    })
                 end
-                connect(Players.LocalPlayer.CharacterAdded, reload)
-                connect(Players.LocalPlayer.CharacterAppearanceLoaded, reload)
-                connect(view:GetPropertyChangedSignal("AbsoluteSize"), update)
+                nameTag, distanceTag = tag(), tag()
+                barBack = new("Frame", { AnchorPoint = Vector2.new(1, 0), BackgroundColor3 = Color3.new() }, draw)
+                bar = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1) }, barBack)
+                tracer = new("Frame", { AnchorPoint = Vector2.new(0.5, 0) }, draw)
 
                 -- drag sideways to spin the avatar
                 local hit = new("TextButton", {
@@ -740,19 +1115,24 @@ function Library:CreateWindow(opts)
                 function api:Set(key, value)
                     if flags[key] == nil then return end
                     flags[key] = value == true
-                    paint(0.2)
+                    paint()
                 end
-                function api:SetColor(value) color = value paint(0.2) end
+                function api:SetStyle(changes)
+                    for k, v in pairs(changes) do
+                        if style[k] ~= nil then style[k] = v end
+                    end
+                    paint()
+                end
+                function api:SetColor(value) api:SetStyle({ Color = value }) end
                 function api:SetHealth(value)
                     value = tonumber(value)
                     if not value or value ~= value then return end
                     health = math.clamp(value, 0, 100)
-                    paint(0.2)
+                    paint()
                 end
-                function api:Refresh() load() end
+                function api:Refresh() stage.Load() end
 
-                paint(0)
-                task.spawn(load)
+                paint()
                 return api
             end
 
