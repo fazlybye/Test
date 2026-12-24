@@ -1,0 +1,562 @@
+-- NeverUI: Neverlose-style Roblox UI library (executor script or ModuleScript)
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Library = { Flags = {} }
+
+local C = {
+    Window = Color3.fromRGB(12, 13, 19),
+    Sidebar = Color3.fromRGB(19, 20, 28),
+    Section = Color3.fromRGB(17, 18, 26),
+    Control = Color3.fromRGB(24, 26, 36),
+    Stroke = Color3.fromRGB(35, 37, 50),
+    Accent = Color3.fromRGB(77, 119, 255),
+    Text = Color3.fromRGB(226, 228, 238),
+    Muted = Color3.fromRGB(128, 132, 150),
+    Off = Color3.fromRGB(34, 36, 48),
+    Knob = Color3.fromRGB(140, 143, 160),
+}
+
+local function new(class, props, parent)
+    local obj = Instance.new(class)
+    if obj:IsA("GuiObject") then obj.BorderSizePixel = 0 end
+    if obj:IsA("GuiButton") then obj.AutoButtonColor = false end
+    for k, v in pairs(props) do obj[k] = v end
+    obj.Parent = parent
+    return obj
+end
+
+local function corner(obj, r)
+    new("UICorner", { CornerRadius = UDim.new(0, r or 4) }, obj)
+end
+
+local function stroke(obj)
+    new("UIStroke", { Color = C.Stroke, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, obj)
+end
+
+local function list(obj, pad)
+    return new("UIListLayout", { Padding = UDim.new(0, pad), SortOrder = Enum.SortOrder.LayoutOrder }, obj)
+end
+
+local function label(parent, text, size, pos, props)
+    local l = new("TextLabel", {
+        BackgroundTransparency = 1, Text = text, Size = size, Position = pos or UDim2.new(),
+        Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = C.Text,
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+    }, parent)
+    for k, v in pairs(props or {}) do l[k] = v end
+    return l
+end
+
+local function isPress(input)
+    return input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function isMove(input)
+    return input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function fire(callback, value)
+    if callback then task.spawn(callback, value) end
+end
+
+local function guiParent()
+    if type(gethui) == "function" then return gethui() end
+    local ok, core = pcall(function()
+        local c = game:GetService("CoreGui")
+        local probe = Instance.new("Folder")
+        probe.Parent = c
+        probe:Destroy()
+        return c
+    end)
+    if ok then return core end
+    return Players.LocalPlayer:WaitForChild("PlayerGui")
+end
+
+function Library:CreateWindow(opts)
+    opts = opts or {}
+    local Window = { Connections = {}, Tabs = {} }
+    local activeDrag, dragInput, current
+
+    local function connect(signal, fn)
+        local c = signal:Connect(fn)
+        table.insert(Window.Connections, c)
+        return c
+    end
+
+    local gui = new("ScreenGui", {
+        Name = "NeverUI", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        DisplayOrder = 100,
+    }, guiParent())
+
+    local main = new("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(620, 430), BackgroundColor3 = C.Window, Active = true,
+    }, gui)
+    corner(main, 8)
+    stroke(main)
+    local scale = new("UIScale", {}, main)
+
+    -- popup layer: dropdown lists live here so sections never clip them
+    local overlay = new("TextButton", {
+        Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "",
+        Visible = false, ZIndex = 10,
+    }, gui)
+    local popup
+
+    local function closePopup()
+        if popup then popup:Destroy() popup = nil end
+        overlay.Visible = false
+    end
+    connect(overlay.Activated, closePopup)
+
+    local function fit()
+        local cam = Workspace.CurrentCamera
+        if not cam then return end
+        local v = cam.ViewportSize
+        scale.Scale = math.clamp(math.min(v.X / 660, v.Y / 500), 0.5, 1)
+        closePopup()
+    end
+    fit()
+    if Workspace.CurrentCamera then
+        connect(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), fit)
+    end
+
+    local function startDrag(input, fn)
+        activeDrag, dragInput = fn, input
+    end
+    connect(UIS.InputChanged, function(input)
+        if not activeDrag or not isMove(input) then return end
+        if dragInput.UserInputType == Enum.UserInputType.Touch and input ~= dragInput then return end
+        activeDrag(input.Position)
+    end)
+    connect(UIS.InputEnded, function(input)
+        if isPress(input) then activeDrag = nil end
+    end)
+
+    -- sidebar
+    local side = new("Frame", { Size = UDim2.new(0, 150, 1, 0), BackgroundColor3 = C.Sidebar }, main)
+    corner(side, 8)
+    local logo = label(side, opts.Logo or "NL", UDim2.fromOffset(30, 30), UDim2.fromOffset(10, 12), {
+        BackgroundTransparency = 0, BackgroundColor3 = C.Control, Font = Enum.Font.GothamBold,
+        TextSize = 15, TextColor3 = C.Accent, TextXAlignment = Enum.TextXAlignment.Center,
+    })
+    corner(logo, 6)
+    label(side, opts.Title or "Neverlose", UDim2.new(1, -52, 0, 16), UDim2.fromOffset(46, 12),
+        { Font = Enum.Font.GothamBold, TextSize = 13 })
+    label(side, opts.Subtitle or "", UDim2.new(1, -52, 0, 12), UDim2.fromOffset(46, 29),
+        { TextSize = 9, TextColor3 = C.Muted })
+    label(side, opts.Category or "Menu", UDim2.new(1, -20, 0, 14), UDim2.fromOffset(12, 58),
+        { TextSize = 10, TextColor3 = C.Muted })
+    local tabList = new("ScrollingFrame", {
+        Position = UDim2.fromOffset(8, 76), Size = UDim2.new(1, -16, 1, -128),
+        BackgroundTransparency = 1, ScrollBarThickness = 0,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    }, side)
+    list(tabList, 3)
+
+    local player = Players.LocalPlayer
+    local avatar = new("ImageLabel", {
+        Position = UDim2.new(0, 10, 1, -42), Size = UDim2.fromOffset(30, 30), BackgroundColor3 = C.Control,
+    }, side)
+    corner(avatar, 15)
+    task.spawn(function()
+        local ok, img = pcall(Players.GetUserThumbnailAsync, Players, player.UserId,
+            Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+        if ok and avatar.Parent then avatar.Image = img end
+    end)
+    label(side, player.DisplayName, UDim2.new(1, -52, 0, 14), UDim2.new(0, 46, 1, -41),
+        { Font = Enum.Font.GothamBold, TextSize = 11 })
+    label(side, opts.UserTag or ("@" .. player.Name), UDim2.new(1, -52, 0, 12), UDim2.new(0, 46, 1, -26),
+        { TextSize = 10, TextColor3 = C.Muted })
+
+    -- top bar
+    local top = new("Frame", {
+        Position = UDim2.fromOffset(150, 0), Size = UDim2.new(1, -150, 0, 46),
+        BackgroundTransparency = 1, Active = true,
+    }, main)
+    new("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.Stroke }, top)
+    local search = new("TextBox", {
+        Position = UDim2.new(1, -172, 0, 10), Size = UDim2.fromOffset(160, 26),
+        BackgroundColor3 = C.Control, Text = "", PlaceholderText = "Search",
+        PlaceholderColor3 = C.Muted, TextColor3 = C.Text, Font = Enum.Font.Gotham,
+        TextSize = 12, ClearTextOnFocus = false,
+    }, top)
+    corner(search)
+    local pages = new("Frame", {
+        Position = UDim2.fromOffset(150, 46), Size = UDim2.new(1, -150, 1, -46),
+        BackgroundTransparency = 1,
+    }, main)
+
+    connect(top.InputBegan, function(input)
+        if not isPress(input) then return end
+        closePopup()
+        local start, origin = input.Position, main.Position
+        startDrag(input, function(pos)
+            local d = pos - start
+            main.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+        end)
+    end)
+    connect(UIS.InputBegan, function(input, processed)
+        if not processed and input.KeyCode == (opts.ToggleKey or Enum.KeyCode.RightShift) then
+            closePopup()
+            activeDrag = nil
+            main.Visible = not main.Visible
+        end
+    end)
+
+    local function applySearch()
+        if not current then return end
+        local q = string.lower(search.Text)
+        for _, section in ipairs(current.Sections) do
+            local any = false
+            for _, row in ipairs(section.Rows) do
+                local show = q == "" or string.find(row.Name, q, 1, true) ~= nil
+                row.Frame.Visible = show
+                any = any or show
+            end
+            section.Frame.Visible = q == "" or any
+        end
+    end
+    connect(search:GetPropertyChangedSignal("Text"), applySearch)
+
+    -- shared by the top bar picker, Dropdown and MultiDropdown
+    local function makeDropdown(button, o, multi)
+        local options = o.Options or {}
+        local selected = {}
+        local text = label(button, "", UDim2.new(1, -24, 1, 0), UDim2.fromOffset(8, 0), { TextSize = 11 })
+        label(button, "v", UDim2.new(0, 12, 1, 0), UDim2.new(1, -16, 0, 0),
+            { TextSize = 10, TextColor3 = C.Muted })
+        local api = {}
+
+        local function values()
+            local out = {}
+            for _, name in ipairs(options) do
+                if selected[name] then table.insert(out, name) end
+            end
+            return out
+        end
+        function api:Get()
+            if multi then return values() end
+            return values()[1]
+        end
+        local function refreshText()
+            local v = values()
+            text.Text = #v > 0 and table.concat(v, ", ") or "None"
+        end
+        local function commit(silent)
+            refreshText()
+            if o.Flag then Library.Flags[o.Flag] = api:Get() end
+            if not silent then fire(o.Callback, api:Get()) end
+        end
+        local function choose(value)
+            selected = {}
+            local wanted = multi and (type(value) == "table" and value or {}) or { value }
+            for _, name in pairs(wanted) do
+                if table.find(options, name) then selected[name] = true end
+            end
+        end
+        function api:Set(value)
+            closePopup()
+            choose(value)
+            commit()
+        end
+        function api:Refresh(newOptions)
+            closePopup()
+            local old = values()
+            options = newOptions
+            choose(multi and old or old[1])
+            commit(true)
+        end
+
+        connect(button.Activated, function()
+            closePopup()
+            if #options == 0 then return end
+            local s = scale.Scale
+            local height = math.min(#options, 6) * 24
+            local rel = button.AbsolutePosition - overlay.AbsolutePosition
+            local y = rel.Y + button.AbsoluteSize.Y + 3
+            if y + height * s > overlay.AbsoluteSize.Y then y = rel.Y - height * s - 3 end
+            overlay.Visible = true
+            popup = new("ScrollingFrame", {
+                Position = UDim2.fromOffset(rel.X, y),
+                Size = UDim2.fromOffset(button.AbsoluteSize.X / s, height),
+                BackgroundColor3 = C.Control, ScrollBarThickness = 2,
+                CanvasSize = UDim2.fromOffset(0, #options * 24),
+            }, overlay)
+            corner(popup)
+            stroke(popup)
+            new("UIScale", { Scale = s }, popup)
+            list(popup, 0)
+            for i, name in ipairs(options) do
+                local item = new("TextButton", {
+                    LayoutOrder = i, Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1,
+                    Text = "  " .. name, Font = Enum.Font.Gotham, TextSize = 11,
+                    TextColor3 = selected[name] and C.Accent or C.Muted,
+                    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+                }, popup)
+                item.Activated:Connect(function()
+                    if multi then
+                        selected[name] = not selected[name] or nil
+                        item.TextColor3 = selected[name] and C.Accent or C.Muted
+                    else
+                        selected = { [name] = true }
+                        closePopup()
+                    end
+                    commit()
+                end)
+            end
+        end)
+
+        choose(o.Default)
+        commit(true)
+        return api
+    end
+
+    if opts.Profiles then
+        local picker = new("TextButton", {
+            Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(120, 26),
+            BackgroundColor3 = C.Control, Text = "",
+        }, top)
+        corner(picker)
+        Window.Profile = makeDropdown(picker, {
+            Options = opts.Profiles, Default = opts.Profiles[1], Callback = opts.OnProfile,
+        }, false)
+    end
+
+    local function selectTab(tab)
+        closePopup()
+        current = tab
+        for _, t in ipairs(Window.Tabs) do
+            local on = t == tab
+            t.Page.Visible = on
+            t.Button.BackgroundTransparency = on and 0 or 1
+            t.Text.TextColor3 = on and C.Text or C.Muted
+        end
+        applySearch()
+    end
+
+    function Window:AddTab(name, icon)
+        local tab = { Sections = {} }
+        tab.Button = new("TextButton", {
+            LayoutOrder = #Window.Tabs + 1,
+            Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.Control,
+            BackgroundTransparency = 1, Text = "",
+        }, tabList)
+        corner(tab.Button, 5)
+        if icon then
+            new("ImageLabel", {
+                Position = UDim2.fromOffset(8, 7), Size = UDim2.fromOffset(14, 14),
+                BackgroundTransparency = 1, Image = icon, ImageColor3 = C.Accent,
+            }, tab.Button)
+        else
+            local ring = new("Frame", {
+                Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(10, 10), BackgroundTransparency = 1,
+            }, tab.Button)
+            corner(ring, 5)
+            new("UIStroke", { Color = C.Accent, Thickness = 1.5 }, ring)
+        end
+        tab.Text = label(tab.Button, name, UDim2.new(1, -34, 1, 0), UDim2.fromOffset(30, 0))
+        tab.Page = new("ScrollingFrame", {
+            Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false,
+            ScrollBarThickness = 2, ScrollBarImageColor3 = C.Stroke,
+            CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+        }, pages)
+        connect(tab.Page:GetPropertyChangedSignal("CanvasPosition"), closePopup)
+
+        local columns = {}
+        for i = 1, 2 do
+            columns[i] = new("Frame", {
+                Position = UDim2.new((i - 1) * 0.5, i == 1 and 10 or 4, 0, 8),
+                Size = UDim2.new(0.5, -14, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+            }, tab.Page)
+            list(columns[i], 10)
+        end
+
+        function tab:AddSection(title, side_)
+            local section = { Rows = {} }
+            section.Frame = new("Frame", {
+                LayoutOrder = #tab.Sections + 1,
+                Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+            }, columns[side_ == "Right" and 2 or 1])
+            list(section.Frame, 4)
+            label(section.Frame, title, UDim2.new(1, 0, 0, 14), nil, { TextSize = 10, TextColor3 = C.Muted })
+            local body = new("Frame", {
+                LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundColor3 = C.Section,
+            }, section.Frame)
+            corner(body, 6)
+            stroke(body)
+            list(body, 0)
+
+            local function row(text, height, class)
+                local frame = new(class or "Frame", {
+                    LayoutOrder = #section.Rows + 1, Size = UDim2.new(1, 0, 0, height or 30),
+                    BackgroundTransparency = 1,
+                }, body)
+                if class == "TextButton" then frame.Text = "" end
+                table.insert(section.Rows, { Frame = frame, Name = string.lower(text) })
+                return frame
+            end
+
+            function section:AddButton(o)
+                local holder = row(o.Name)
+                local b = new("TextButton", {
+                    Position = UDim2.fromOffset(8, 4), Size = UDim2.new(1, -16, 1, -8),
+                    BackgroundColor3 = C.Control, Text = o.Name, TextColor3 = C.Text,
+                    Font = Enum.Font.GothamMedium, TextSize = 12,
+                }, holder)
+                corner(b)
+                connect(b.MouseEnter, function() b.BackgroundColor3 = C.Off end)
+                connect(b.MouseLeave, function() b.BackgroundColor3 = C.Control end)
+                connect(b.Activated, function() fire(o.Callback) end)
+            end
+
+            function section:AddToggle(o)
+                local r = row(o.Name, 30, "TextButton")
+                label(r, o.Name, UDim2.new(1, -52, 1, 0), UDim2.fromOffset(10, 0))
+                local track = new("Frame", { Position = UDim2.new(1, -38, 0.5, -7), Size = UDim2.fromOffset(28, 14) }, r)
+                corner(track, 7)
+                local knob = new("Frame", { Size = UDim2.fromOffset(12, 12) }, track)
+                corner(knob, 6)
+                local state = o.Default == true
+                local api = {}
+                local function apply(silent)
+                    track.BackgroundColor3 = state and C.Accent or C.Off
+                    knob.BackgroundColor3 = state and C.Text or C.Knob
+                    knob.Position = UDim2.fromOffset(state and 15 or 1, 1)
+                    if o.Flag then Library.Flags[o.Flag] = state end
+                    if not silent then fire(o.Callback, state) end
+                end
+                function api:Set(v) state = v == true apply() end
+                function api:Get() return state end
+                connect(r.Activated, function() state = not state apply() end)
+                apply(true)
+                return api
+            end
+
+            function section:AddSlider(o)
+                local min, max = o.Min or 0, o.Max or 100
+                local step = o.Step or 1
+                assert(max > min and step > 0, "Slider needs Max > Min and Step > 0")
+                local r = row(o.Name)
+                label(r, o.Name, UDim2.new(0.45, -10, 1, 0), UDim2.fromOffset(10, 0))
+                local hit = new("TextButton", {
+                    Position = UDim2.new(0.45, 4, 0, 0), Size = UDim2.new(0.55, -54, 1, 0),
+                    BackgroundTransparency = 1, Text = "",
+                }, r)
+                local bar = new("Frame", {
+                    Position = UDim2.new(0, 0, 0.5, -2), Size = UDim2.new(1, 0, 0, 4), BackgroundColor3 = C.Off,
+                }, hit)
+                corner(bar, 2)
+                local fill = new("Frame", { BackgroundColor3 = C.Accent }, bar)
+                corner(fill, 2)
+                local knob = new("Frame", {
+                    AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = C.Text,
+                }, bar)
+                corner(knob, 5)
+                local box = label(r, "", UDim2.fromOffset(40, 18), UDim2.new(1, -46, 0.5, -9), {
+                    BackgroundTransparency = 0, BackgroundColor3 = C.Control, TextSize = 10,
+                    TextXAlignment = Enum.TextXAlignment.Center,
+                })
+                corner(box)
+
+                local decimals = 0
+                while decimals < 4 and math.abs(step * 10 ^ decimals - math.floor(step * 10 ^ decimals + 0.5)) > 1e-6 do
+                    decimals = decimals + 1
+                end
+                local value
+                local api = {}
+                local function set(v, silent)
+                    v = tonumber(v)
+                    if not v or v ~= v then return end
+                    v = math.clamp(math.floor((v - min) / step + 0.5) * step + min, min, max)
+                    local changed = v ~= value
+                    value = v
+                    local a = (v - min) / (max - min)
+                    fill.Size = UDim2.fromScale(a, 1)
+                    knob.Position = UDim2.fromScale(a, 0.5)
+                    box.Text = string.format("%." .. decimals .. "f", v) .. (o.Suffix or "")
+                    if o.Flag then Library.Flags[o.Flag] = v end
+                    if changed and not silent then fire(o.Callback, v) end
+                end
+                function api:Set(v) set(v) end
+                function api:Get() return value end
+                local function fromPos(pos)
+                    if bar.AbsoluteSize.X <= 0 then return end
+                    set(min + (max - min) * math.clamp((pos.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1))
+                end
+                connect(hit.InputBegan, function(input)
+                    if isPress(input) then
+                        startDrag(input, fromPos)
+                        fromPos(input.Position)
+                    end
+                end)
+                set(o.Default or min, true)
+                return api
+            end
+
+            function section:AddTextbox(o)
+                local r = row(o.Name)
+                label(r, o.Name, UDim2.new(0.45, -10, 1, 0), UDim2.fromOffset(10, 0))
+                local box = new("TextBox", {
+                    Position = UDim2.new(0.45, 0, 0.5, -10), Size = UDim2.new(0.55, -8, 0, 20),
+                    BackgroundColor3 = C.Control, Text = o.Default or "",
+                    PlaceholderText = o.Placeholder or "", PlaceholderColor3 = C.Muted,
+                    TextColor3 = C.Text, Font = Enum.Font.Gotham, TextSize = 11,
+                    ClearTextOnFocus = false, ClipsDescendants = true,
+                }, r)
+                corner(box)
+                local api = {}
+                local function commit(silent)
+                    if o.Flag then Library.Flags[o.Flag] = box.Text end
+                    if not silent then fire(o.Callback, box.Text) end
+                end
+                function api:Set(v) box.Text = tostring(v) commit() end
+                function api:Get() return box.Text end
+                connect(box.FocusLost, function() commit() end)
+                commit(true)
+                return api
+            end
+
+            local function dropdownRow(o, multi)
+                local r = row(o.Name)
+                label(r, o.Name, UDim2.new(0.45, -10, 1, 0), UDim2.fromOffset(10, 0))
+                local b = new("TextButton", {
+                    Position = UDim2.new(0.45, 0, 0.5, -10), Size = UDim2.new(0.55, -8, 0, 20),
+                    BackgroundColor3 = C.Control, Text = "",
+                }, r)
+                corner(b)
+                return makeDropdown(b, o, multi)
+            end
+            function section:AddDropdown(o) return dropdownRow(o, false) end
+            function section:AddMultiDropdown(o) return dropdownRow(o, true) end
+
+            table.insert(tab.Sections, section)
+            return section
+        end
+
+        connect(tab.Button.Activated, function() selectTab(tab) end)
+        table.insert(Window.Tabs, tab)
+        if #Window.Tabs == 1 then selectTab(tab) end
+        return tab
+    end
+
+    function Window:Destroy()
+        activeDrag = nil
+        closePopup()
+        for _, c in ipairs(Window.Connections) do c:Disconnect() end
+        table.clear(Window.Connections)
+        gui:Destroy()
+    end
+
+    return Window
+end
+
+return Library
