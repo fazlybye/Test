@@ -2,6 +2,7 @@
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
 
 local Library = { Flags = {} }
 
@@ -25,6 +26,12 @@ local function new(class, props, parent)
     for k, v in pairs(props) do obj[k] = v end
     obj.Parent = parent
     return obj
+end
+
+local function tween(obj, time, goal, style)
+    local t = TweenService:Create(obj, TweenInfo.new(time, style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out), goal)
+    t:Play()
+    return t
 end
 
 local function corner(obj, r)
@@ -105,11 +112,26 @@ function Library:CreateWindow(opts)
         Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "",
         Visible = false, ZIndex = 10,
     }, gui)
-    local popup
+    local layer = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 11 }, gui)
+    local popup, popupArrow
+    local baseScale = 1
 
     local function closePopup()
-        if popup then popup:Destroy() popup = nil end
+        local old = popup
+        popup = nil
         overlay.Visible = false
+        if popupArrow then
+            tween(popupArrow, 0.2, { Rotation = 0 })
+            popupArrow = nil
+        end
+        if old then
+            old.Active = false
+            for _, item in ipairs(old:GetChildren()) do
+                if item:IsA("GuiButton") then item.Interactable = false end
+            end
+            tween(old, 0.12, { Size = UDim2.fromOffset(old.Size.X.Offset, 0) })
+            task.delay(0.12, function() old:Destroy() end)
+        end
     end
     connect(overlay.Activated, closePopup)
 
@@ -117,7 +139,8 @@ function Library:CreateWindow(opts)
         local cam = Workspace.CurrentCamera
         if not cam then return end
         local v = cam.ViewportSize
-        scale.Scale = math.clamp(math.min(v.X / 660, v.Y / 500), 0.5, 1)
+        baseScale = math.clamp(math.min(v.X / 660, v.Y / 500), 0.5, 1)
+        scale.Scale = baseScale
         closePopup()
     end
     fit()
@@ -200,11 +223,26 @@ function Library:CreateWindow(opts)
             main.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
         end)
     end)
+    local open, token = true, 0
+    local function setOpen(value)
+        open, token = value, token + 1
+        closePopup()
+        activeDrag = nil
+        if open then
+            main.Visible = true
+            scale.Scale = baseScale * 0.9
+            tween(scale, 0.3, { Scale = baseScale }, Enum.EasingStyle.Back)
+        else
+            local mine = token
+            tween(scale, 0.15, { Scale = baseScale * 0.9 })
+            task.delay(0.15, function()
+                if mine == token then main.Visible = false end
+            end)
+        end
+    end
     connect(UIS.InputBegan, function(input, processed)
         if not processed and input.KeyCode == (opts.ToggleKey or Enum.KeyCode.RightShift) then
-            closePopup()
-            activeDrag = nil
-            main.Visible = not main.Visible
+            setOpen(not open)
         end
     end)
 
@@ -228,8 +266,8 @@ function Library:CreateWindow(opts)
         local options = o.Options or {}
         local selected = {}
         local text = label(button, "", UDim2.new(1, -24, 1, 0), UDim2.fromOffset(8, 0), { TextSize = 11 })
-        label(button, "v", UDim2.new(0, 12, 1, 0), UDim2.new(1, -16, 0, 0),
-            { TextSize = 10, TextColor3 = C.Muted })
+        local arrow = label(button, "v", UDim2.new(0, 12, 1, 0), UDim2.new(1, -16, 0, 0),
+            { TextSize = 10, TextColor3 = C.Muted, TextXAlignment = Enum.TextXAlignment.Center })
         local api = {}
 
         local function values()
@@ -275,7 +313,7 @@ function Library:CreateWindow(opts)
         connect(button.Activated, function()
             closePopup()
             if #options == 0 then return end
-            local s = scale.Scale
+            local s = baseScale
             local height = math.min(#options, 6) * 24
             local rel = button.AbsolutePosition - overlay.AbsolutePosition
             local y = rel.Y + button.AbsoluteSize.Y + 3
@@ -283,10 +321,13 @@ function Library:CreateWindow(opts)
             overlay.Visible = true
             popup = new("ScrollingFrame", {
                 Position = UDim2.fromOffset(rel.X, y),
-                Size = UDim2.fromOffset(button.AbsoluteSize.X / s, height),
+                Size = UDim2.fromOffset(button.AbsoluteSize.X / s, 0),
                 BackgroundColor3 = C.Control, ScrollBarThickness = 2,
                 CanvasSize = UDim2.fromOffset(0, #options * 24),
-            }, overlay)
+            }, layer)
+            popupArrow = arrow
+            tween(arrow, 0.2, { Rotation = 180 })
+            tween(popup, 0.2, { Size = UDim2.fromOffset(button.AbsoluteSize.X / s, height) })
             corner(popup)
             stroke(popup)
             new("UIScale", { Scale = s }, popup)
@@ -301,7 +342,7 @@ function Library:CreateWindow(opts)
                 item.Activated:Connect(function()
                     if multi then
                         selected[name] = not selected[name] or nil
-                        item.TextColor3 = selected[name] and C.Accent or C.Muted
+                        tween(item, 0.15, { TextColor3 = selected[name] and C.Accent or C.Muted })
                     else
                         selected = { [name] = true }
                         closePopup()
@@ -332,9 +373,13 @@ function Library:CreateWindow(opts)
         current = tab
         for _, t in ipairs(Window.Tabs) do
             local on = t == tab
+            if on and not t.Page.Visible then
+                t.Page.Position = UDim2.fromOffset(0, 14)
+                tween(t.Page, 0.25, { Position = UDim2.new() })
+            end
             t.Page.Visible = on
-            t.Button.BackgroundTransparency = on and 0 or 1
-            t.Text.TextColor3 = on and C.Text or C.Muted
+            tween(t.Button, 0.2, { BackgroundTransparency = on and 0 or 1 })
+            tween(t.Text, 0.2, { TextColor3 = on and C.Text or C.Muted })
         end
         applySearch()
     end
@@ -413,9 +458,13 @@ function Library:CreateWindow(opts)
                     Font = Enum.Font.GothamMedium, TextSize = 12,
                 }, holder)
                 corner(b)
-                connect(b.MouseEnter, function() b.BackgroundColor3 = C.Off end)
-                connect(b.MouseLeave, function() b.BackgroundColor3 = C.Control end)
-                connect(b.Activated, function() fire(o.Callback) end)
+                connect(b.MouseEnter, function() tween(b, 0.15, { BackgroundColor3 = C.Off }) end)
+                connect(b.MouseLeave, function() tween(b, 0.15, { BackgroundColor3 = C.Control }) end)
+                connect(b.Activated, function()
+                    b.BackgroundColor3 = C.Accent
+                    tween(b, 0.35, { BackgroundColor3 = C.Control })
+                    fire(o.Callback)
+                end)
             end
 
             function section:AddToggle(o)
@@ -428,9 +477,12 @@ function Library:CreateWindow(opts)
                 local state = o.Default == true
                 local api = {}
                 local function apply(silent)
-                    track.BackgroundColor3 = state and C.Accent or C.Off
-                    knob.BackgroundColor3 = state and C.Text or C.Knob
-                    knob.Position = UDim2.fromOffset(state and 15 or 1, 1)
+                    local time = silent and 0 or 0.2
+                    tween(track, time, { BackgroundColor3 = state and C.Accent or C.Off })
+                    tween(knob, time, {
+                        BackgroundColor3 = state and C.Text or C.Knob,
+                        Position = UDim2.fromOffset(state and 15 or 1, 1),
+                    })
                     if o.Flag then Library.Flags[o.Flag] = state end
                     if not silent then fire(o.Callback, state) end
                 end
@@ -480,8 +532,9 @@ function Library:CreateWindow(opts)
                     local changed = v ~= value
                     value = v
                     local a = (v - min) / (max - min)
-                    fill.Size = UDim2.fromScale(a, 1)
-                    knob.Position = UDim2.fromScale(a, 0.5)
+                    local time = silent and 0 or 0.1
+                    tween(fill, time, { Size = UDim2.fromScale(a, 1) })
+                    tween(knob, time, { Position = UDim2.fromScale(a, 0.5) })
                     box.Text = string.format("%." .. decimals .. "f", v) .. (o.Suffix or "")
                     if o.Flag then Library.Flags[o.Flag] = v end
                     if changed and not silent then fire(o.Callback, v) end
@@ -537,6 +590,171 @@ function Library:CreateWindow(opts)
             end
             function section:AddDropdown(o) return dropdownRow(o, false) end
             function section:AddMultiDropdown(o) return dropdownRow(o, true) end
+
+            function section:AddPreview(o)
+                o = o or {}
+                local name = o.Name or "Preview"
+                local holder = row(name, o.Height or 220)
+                local view = new("ViewportFrame", {
+                    Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -16, 1, -16),
+                    BackgroundColor3 = C.Window, Ambient = Color3.fromRGB(190, 190, 200),
+                    LightColor = Color3.new(1, 1, 1), LightDirection = Vector3.new(-1, -1, 1),
+                    ClipsDescendants = true,
+                }, holder)
+                corner(view, 6)
+                local world = new("WorldModel", {}, view)
+                local camera = new("Camera", { FieldOfView = 30 }, view)
+                view.CurrentCamera = camera
+                -- sibling of the viewport so the ESP drawing sits on top of the avatar
+                local draw = new("Frame", {
+                    Position = view.Position, Size = view.Size, BackgroundTransparency = 1,
+                    ClipsDescendants = true, ZIndex = 2,
+                }, holder)
+
+                local color = o.Color or C.Accent
+                local flags = {}
+                for _, key in ipairs({ "Box", "Name", "Health", "Distance", "Tracer" }) do
+                    flags[key] = o[key] ~= false
+                end
+                local health = 100
+
+                local box = new("Frame", { BackgroundTransparency = 1 }, draw)
+                local outline = new("UIStroke", { Thickness = 1, Color = color }, box)
+                local function tag(text)
+                    return label(draw, text, UDim2.fromOffset(160, 14), nil, {
+                        AnchorPoint = Vector2.new(0.5, 0), TextSize = 11, TextStrokeTransparency = 0.4,
+                        TextXAlignment = Enum.TextXAlignment.Center,
+                    })
+                end
+                local nameTag = tag(Players.LocalPlayer.DisplayName)
+                local distanceTag = tag(o.DistanceText or "100 studs")
+                local barBack = new("Frame", { AnchorPoint = Vector2.new(1, 0), BackgroundColor3 = Color3.new() }, draw)
+                local bar = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1) }, barBack)
+                local tracer = new("Frame", { AnchorPoint = Vector2.new(0.5, 0), BackgroundColor3 = color }, draw)
+
+                local model, center, extents
+                local yaw = 0
+
+                local function paint(time)
+                    local ready = model ~= nil
+                    box.Visible = ready and flags.Box
+                    nameTag.Visible = ready and flags.Name
+                    distanceTag.Visible = ready and flags.Distance
+                    barBack.Visible = ready and flags.Health
+                    tracer.Visible = ready and flags.Tracer
+                    local a = health / 100
+                    local hp = Color3.fromRGB(235, 70, 70):Lerp(Color3.fromRGB(80, 220, 110), a)
+                    tween(bar, time, { Size = UDim2.fromScale(1, a), BackgroundColor3 = hp })
+                    tween(outline, time, { Color = color })
+                    tween(tracer, time, { BackgroundColor3 = color })
+                end
+
+                local function update()
+                    local size = view.AbsoluteSize
+                    if not model or size.X <= 0 or size.Y <= 0 then return end
+                    local half = math.tan(math.rad(camera.FieldOfView / 2))
+                    local distance = extents.Y / (2 * half * 0.68) + math.max(extents.X, extents.Z) / 2
+                    local offset = CFrame.Angles(0, yaw, 0) * Vector3.new(0, 0, -distance)
+                    camera.CFrame = CFrame.lookAt(center + offset, center)
+
+                    local aspect = size.X / size.Y
+                    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+                    for x = -1, 1, 2 do
+                        for y = -1, 1, 2 do
+                            for z = -1, 1, 2 do
+                                local corner3 = center + Vector3.new(x * extents.X, y * extents.Y, z * extents.Z) / 2
+                                local rel = camera.CFrame:PointToObjectSpace(corner3)
+                                local depth = -rel.Z
+                                if depth > 0 then
+                                    local sx = 0.5 + rel.X / (depth * half * aspect) / 2
+                                    local sy = 0.5 - rel.Y / (depth * half) / 2
+                                    minX, maxX = math.min(minX, sx), math.max(maxX, sx)
+                                    minY, maxY = math.min(minY, sy), math.max(maxY, sy)
+                                end
+                            end
+                        end
+                    end
+                    if minX > maxX then return end
+                    local mid = (minX + maxX) / 2
+                    box.Position = UDim2.fromScale(minX, minY)
+                    box.Size = UDim2.fromScale(maxX - minX, maxY - minY)
+                    nameTag.Position = UDim2.new(mid, 0, minY, -16)
+                    distanceTag.Position = UDim2.new(mid, 0, maxY, 2)
+                    barBack.Position = UDim2.new(minX, -4, minY, 0)
+                    barBack.Size = UDim2.new(0, 3, maxY - minY, 0)
+                    tracer.Position = UDim2.fromScale(mid, maxY)
+                    tracer.Size = UDim2.new(0, 1, math.max(1 - maxY, 0), 0)
+                end
+
+                local function load()
+                    local character = Players.LocalPlayer.Character
+                    if not view.Parent or not character or not character:FindFirstChild("HumanoidRootPart") then return end
+                    local was = character.Archivable
+                    character.Archivable = true
+                    local clone = character:Clone()
+                    character.Archivable = was
+                    if not clone then return end
+                    for _, d in ipairs(clone:GetDescendants()) do
+                        if d:IsA("LuaSourceContainer") then
+                            d:Destroy()
+                        elseif d:IsA("BasePart") then
+                            d.Anchored = true
+                        end
+                    end
+                    local root = clone:FindFirstChild("HumanoidRootPart")
+                    if not root then clone:Destroy() return end
+                    local humanoid = clone:FindFirstChildOfClass("Humanoid")
+                    if humanoid then humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end
+                    clone.PrimaryPart = root
+                    clone:PivotTo(CFrame.new())
+                    if model then model:Destroy() end
+                    clone.Parent = world
+                    model = clone
+                    local cf, sizes = clone:GetBoundingBox()
+                    center, extents = cf.Position, sizes
+                    update()
+                    paint(0)
+                end
+
+                local function reload()
+                    task.delay(1, load)
+                end
+                connect(Players.LocalPlayer.CharacterAdded, reload)
+                connect(Players.LocalPlayer.CharacterAppearanceLoaded, reload)
+                connect(view:GetPropertyChangedSignal("AbsoluteSize"), update)
+
+                -- drag sideways to spin the avatar
+                local hit = new("TextButton", {
+                    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 3,
+                }, draw)
+                connect(hit.InputBegan, function(input)
+                    if not isPress(input) then return end
+                    local startX, startYaw = input.Position.X, yaw
+                    startDrag(input, function(pos)
+                        yaw = startYaw - (pos.X - startX) * 0.01
+                        update()
+                    end)
+                end)
+
+                local api = {}
+                function api:Set(key, value)
+                    if flags[key] == nil then return end
+                    flags[key] = value == true
+                    paint(0.2)
+                end
+                function api:SetColor(value) color = value paint(0.2) end
+                function api:SetHealth(value)
+                    value = tonumber(value)
+                    if not value or value ~= value then return end
+                    health = math.clamp(value, 0, 100)
+                    paint(0.2)
+                end
+                function api:Refresh() load() end
+
+                paint(0)
+                task.spawn(load)
+                return api
+            end
 
             table.insert(tab.Sections, section)
             return section
