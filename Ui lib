@@ -115,6 +115,15 @@ local function applyIcon(image, icon)
     return true
 end
 
+-- accent border that fades in while a textbox is being typed in
+local function focusGlow(box)
+    local s = Instance.new("UIStroke")
+    s.Color, s.Transparency, s.ApplyStrokeMode = C.Accent, 1, Enum.ApplyStrokeMode.Border
+    s.Parent = box
+    box.Focused:Connect(function() tween(s, 0.2, { Transparency = 0 }) end)
+    box.FocusLost:Connect(function() tween(s, 0.3, { Transparency = 1 }) end)
+end
+
 local function guiParent()
     if type(gethui) == "function" then return gethui() end
     local ok, core = pcall(function()
@@ -130,7 +139,7 @@ end
 
 function Library:CreateWindow(opts)
     opts = opts or {}
-    local Window = { Connections = {}, Tabs = {} }
+    local Window = { Connections = {}, Tabs = {}, AfterSearch = {} }
     local activeDrag, dragInput, current, release, dialog
 
     local function connect(signal, fn)
@@ -277,6 +286,7 @@ function Library:CreateWindow(opts)
         TextSize = 12, ClearTextOnFocus = false,
     }, top)
     corner(search)
+    focusGlow(search)
     local pages = new("Frame", {
         Position = UDim2.fromOffset(150, 46), Size = UDim2.new(1, -150, 1, -46),
         BackgroundTransparency = 1,
@@ -493,6 +503,7 @@ function Library:CreateWindow(opts)
             end
             section.Frame.Visible = q == "" or any
         end
+        for _, hook in ipairs(Window.AfterSearch) do hook() end
     end
     connect(search:GetPropertyChangedSignal("Text"), applySearch)
 
@@ -545,6 +556,8 @@ function Library:CreateWindow(opts)
             commit(true)
         end
 
+        connect(button.MouseEnter, function() tween(button, 0.15, { BackgroundColor3 = C.Off }) end)
+        connect(button.MouseLeave, function() tween(button, 0.2, { BackgroundColor3 = C.Control }) end)
         connect(button.Activated, function()
             closePopup()
             if #options == 0 then return end
@@ -577,6 +590,10 @@ function Library:CreateWindow(opts)
                 item.TextTransparency = 1
                 tween(item, 0.25, { TextTransparency = 0 }, Enum.EasingStyle.Quad,
                     Enum.EasingDirection.Out, math.min(i - 1, 5) * 0.03)
+                item.MouseEnter:Connect(function() tween(item, 0.12, { TextColor3 = C.Text }) end)
+                item.MouseLeave:Connect(function()
+                    tween(item, 0.2, { TextColor3 = selected[name] and C.Accent or C.Muted })
+                end)
                 item.Activated:Connect(function()
                     if multi then
                         selected[name] = not selected[name] or nil
@@ -779,7 +796,13 @@ function Library:CreateWindow(opts)
                 if not draw then return end
                 draw.Visible = false
                 if block then block.Transparency = 1 end
-                toolbar.Visible = enabled and selected
+                local wanted = enabled and selected
+                if wanted and not toolbar.Visible then
+                    local pop = toolbar:FindFirstChildOfClass("UIScale")
+                    pop.Scale = 0.6
+                    tween(pop, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
+                end
+                toolbar.Visible = wanted
                 rect = nil
                 if not stage.Model then return end
                 local view, camera = stage.View, stage.Camera
@@ -906,6 +929,7 @@ function Library:CreateWindow(opts)
                 BackgroundColor3 = C.Sidebar, Visible = false, ZIndex = 4, Active = true,
             }, screen)
             corner(toolbar, 6)
+            new("UIScale", {}, toolbar)
             stroke(toolbar)
             local function piece(parent, x, y, w, h, rotation)
                 return new("Frame", {
@@ -1023,6 +1047,7 @@ function Library:CreateWindow(opts)
                         TextSize = 11, ClearTextOnFocus = false, Text = "",
                     }, parent)
                     corner(input)
+                    focusGlow(input)
                     table.insert(boxes, { Box = input, Kind = kind, Axis = i })
                     connect(input.FocusLost, function()
                         if setValue(kind, i, input.Text) then emit() else changed() end
@@ -1052,17 +1077,35 @@ function Library:CreateWindow(opts)
                 Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.Section, Visible = false, ZIndex = 5,
             }, card)
             corner(panel, 8)
+            -- titled, bordered boxes like the sections on the other tabs
+            local groups = {}
+            local function group(title, x, y, height)
+                local holder = new("Frame", {
+                    Position = UDim2.new(x, 0, 0, y), Size = UDim2.new(0.42, 0, 0, height + 16),
+                    BackgroundTransparency = 1,
+                }, panel)
+                label(holder, title, UDim2.new(1, 0, 0, 14), nil, { TextSize = 10, TextColor3 = C.Muted })
+                local body = new("Frame", {
+                    Position = UDim2.fromOffset(0, 16), Size = UDim2.new(1, 0, 0, height),
+                    BackgroundColor3 = C.Window,
+                }, holder)
+                corner(body, 6)
+                stroke(body)
+                table.insert(groups, { Frame = holder, Home = holder.Position })
+                return new("Frame", {
+                    Position = UDim2.fromOffset(10, 8), Size = UDim2.new(1, -20, 1, -16), BackgroundTransparency = 1,
+                }, body)
+            end
             if show.Toggle then
-                heading(panel, "Reach", 0.06, 10)
-                makeToggle(panel, UDim2.new(0.06, 0, 0, 36))
+                local inner = group("Reach", 0.05, 10, 36)
+                label(inner, "Enabled", UDim2.new(1, -48, 1, 0))
+                makeToggle(inner, UDim2.new(1, -40, 0, 0))
             end
             if show.Size then
-                heading(panel, "Size", 0.06, 70)
-                makeInputs(panel, "Size", 0.06, 94, 0.38, 32)
+                makeInputs(group("Size", 0.05, 72, 107), "Size", 0, 0, 1, 32)
             end
             if show.Offset then
-                heading(panel, "Offset", 0.56, 40)
-                makeInputs(panel, "Offset", 0.56, 62, 0.38, 32)
+                makeInputs(group("Offset", 0.53, 40, 107), "Offset", 0, 0, 1, 32)
             end
 
             local function cornerButton(parent, text)
@@ -1083,8 +1126,15 @@ function Library:CreateWindow(opts)
                 simpleButton.Visible, panel.Visible = not on, on
                 if on then
                     panel.Position = UDim2.fromOffset(24, 0)
-                    tween(panel, 0.25, { Position = UDim2.new() })
+                    tween(panel, 0.3, { Position = UDim2.new() })
+                    for i, item in ipairs(groups) do
+                        item.Frame.Position = item.Home + UDim2.fromOffset(40, 0)
+                        tween(item.Frame, 0.45, { Position = item.Home }, Enum.EasingStyle.Back,
+                            Enum.EasingDirection.Out, (i - 1) * 0.07)
+                    end
                 else
+                    screen.Position = UDim2.fromOffset(-24, 6)
+                    tween(screen, 0.35, { Position = UDim2.fromOffset(6, 6) })
                     update()
                 end
             end
@@ -1170,6 +1220,9 @@ function Library:CreateWindow(opts)
 
             function section:AddToggle(o)
                 local r = row(o.Name, 30, "TextButton")
+                r.BackgroundColor3 = C.Control
+                connect(r.MouseEnter, function() tween(r, 0.15, { BackgroundTransparency = 0.6 }) end)
+                connect(r.MouseLeave, function() tween(r, 0.2, { BackgroundTransparency = 1 }) end)
                 label(r, o.Name, UDim2.new(1, -52, 1, 0), UDim2.fromOffset(10, 0))
                 local track = new("Frame", { Position = UDim2.new(1, -38, 0.5, -7), Size = UDim2.fromOffset(28, 14) }, r)
                 corner(track, 7)
@@ -1270,6 +1323,7 @@ function Library:CreateWindow(opts)
                     ClearTextOnFocus = false, ClipsDescendants = true,
                 }, r)
                 corner(box)
+                focusGlow(box)
                 local api = {}
                 local function commit(silent)
                     if o.Flag then Library.Flags[o.Flag] = box.Text end
@@ -1360,6 +1414,18 @@ function Library:CreateWindow(opts)
                 local healthGlow, healthBar, healthBack, gradientBar, barGradient, empty, edge, edgeGradient
                 local displayName, userName
                 local segments, builtLayers, bones, shadows = {}, 0, {}, {}
+                local layers = {}
+                local fade = new("NumberValue", {}, holder)
+                local function paintShadows()
+                    local hl = style.Highlight
+                    for _, shadow in ipairs(shadows) do
+                        local target = shadow.Fill and hl.FillTransparency or hl.OutlineTransparency
+                        shadow.View.Visible = fade.Value > 0.01
+                        shadow.View.ImageColor3 = shadow.Fill and hl.FillColor or hl.OutlineColor
+                        shadow.View.ImageTransparency = 1 - (1 - target) * fade.Value
+                    end
+                end
+                connect(fade.Changed, paintShadows)
 
                 local function round(v) return math.floor(v + 0.5) end
                 local function place(frame, x, y, w, h)
@@ -1484,13 +1550,10 @@ function Library:CreateWindow(opts)
                     local half = math.tan(math.rad(camera.FieldOfView / 2))
                     local distance = extents.Y / (2 * half * 0.62) + math.max(extents.X, extents.Z) / 2
                     camera.CFrame = CFrame.lookAt(center + CFrame.Angles(0, yaw, 0) * Vector3.new(0, 0, -distance), center)
-                    local hl = style.Highlight
                     for _, shadow in ipairs(shadows) do
                         shadow.Camera.CFrame = camera.CFrame
-                        shadow.View.Visible = flags.Highlight
-                        shadow.View.ImageColor3 = shadow.Fill and hl.FillColor or hl.OutlineColor
-                        shadow.View.ImageTransparency = shadow.Fill and hl.FillTransparency or hl.OutlineTransparency
                     end
+                    paintShadows()
 
                     local function screenPoint(point)
                         local at = project(camera, size.X / size.Y, point)
@@ -1508,14 +1571,12 @@ function Library:CreateWindow(opts)
                     local width, height, mid = hi.X - lo.X, hi.Y - lo.Y, (lo.X + hi.X) / 2
                     local ui = scale.Scale
 
-                    boxRoot.Visible = flags.Box
                     drawBox()
 
                     local hp = style.Health
                     local factor = math.clamp(math.min(width, height) / 45, 0.3, 1)
                     local barWidth, x = hp.Width * factor, lo.X - (hp.Gap + hp.Width) * factor
-                    healthBar.Visible = flags.Health
-                    healthGlow.Visible = flags.Health and hp.GlowEnabled
+                    healthGlow.Visible = hp.GlowEnabled
                     healthGlow.BackgroundTransparency = hp.GlowTransparency
                     healthBack.BackgroundColor3 = hp.BackgroundColor
                     healthBack.BackgroundTransparency = hp.BackgroundTransparency
@@ -1538,8 +1599,8 @@ function Library:CreateWindow(opts)
                     local ratio = textSize / nm.MaxSize
                     local gap = math.max(2, round(nm.Gap * ratio))
                     local lineGap = math.max(1, round(nm.UsernameGap * ratio))
-                    local showDisplay = flags.Name and not nm.HideDisplay
-                    local showUser = flags.Name and not nm.HideUsername
+                    local showDisplay = not nm.HideDisplay
+                    local showUser = not nm.HideUsername
                     local userY = lo.Y - userSize - gap
                     local displayY = (showUser and userY - lineGap or lo.Y - gap) - textSize
                     for _, tag in ipairs({
@@ -1564,7 +1625,7 @@ function Library:CreateWindow(opts)
                         local second = bone and stage.Model:FindFirstChild(names[bone[2]])
                         local a = first and screenPoint(first.Position)
                         local b = second and screenPoint(second.Position)
-                        line.Visible = flags.Skeleton and a ~= nil and b ~= nil
+                        line.Visible = a ~= nil and b ~= nil
                         if line.Visible then
                             local d, m = b - a, (a + b) / 2
                             place(line, m.X, m.Y, d.Magnitude, thickness)
@@ -1596,11 +1657,16 @@ function Library:CreateWindow(opts)
                     Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true,
                     ZIndex = 4, Visible = false,
                 }, screen)
-                boxRoot = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, draw)
+                for i, key in ipairs({ "Box", "Health", "Skeleton", "Name" }) do
+                    layers[key] = new("CanvasGroup", {
+                        Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, GroupTransparency = 1, ZIndex = i,
+                    }, draw)
+                end
+                boxRoot = layers.Box
                 buildBox()
 
-                healthGlow = block(draw, 19, Color3.new(1, 1, 1))
-                healthBar = new("Frame", { BackgroundTransparency = 1, ZIndex = 20 }, draw)
+                healthGlow = block(layers.Health, 19, Color3.new(1, 1, 1))
+                healthBar = new("Frame", { BackgroundTransparency = 1, ZIndex = 20 }, layers.Health)
                 healthBack = block(healthBar, 1, Color3.new())
                 healthBack.Size, healthBack.ClipsDescendants = UDim2.fromScale(1, 1), true
                 gradientBar = block(healthBack, 1, Color3.new(1, 1, 1))
@@ -1613,11 +1679,11 @@ function Library:CreateWindow(opts)
                 edgeGradient = new("UIGradient", { Rotation = 90 }, edge)
 
                 for i = 1, #BONES15 do
-                    bones[i] = block(draw, 25, style.Skeleton.Color)
+                    bones[i] = block(layers.Skeleton, 25, style.Skeleton.Color)
                     bones[i].AnchorPoint = Vector2.new(0.5, 0.5)
                 end
                 local function tag(text)
-                    return label(draw, text, UDim2.fromOffset(200, 14), nil, {
+                    return label(layers.Name, text, UDim2.fromOffset(200, 14), nil, {
                         AnchorPoint = Vector2.new(0.5, 0), Font = Enum.Font.Code, ZIndex = 30,
                         TextXAlignment = Enum.TextXAlignment.Center,
                     })
@@ -1648,6 +1714,11 @@ function Library:CreateWindow(opts)
                 function api:Set(key, value)
                     if flags[key] == nil then return end
                     flags[key] = value == true
+                    if key == "Highlight" then
+                        tween(fade, 0.35, { Value = flags[key] and 1 or 0 })
+                    else
+                        tween(layers[key], 0.35, { GroupTransparency = flags[key] and 0 or 1 })
+                    end
                     update()
                 end
                 function api:SetStyle(changes)
@@ -1667,24 +1738,35 @@ function Library:CreateWindow(opts)
                 local function addElement(key, opts, extras)
                     opts = opts or {}
                     local target = opts.Section or section
-                    local rows, ready = {}, false
+                    local rows, ready, opened = {}, false, false
+                    local wrap
                     local function flag(suffix)
                         return opts.Flag and opts.Flag .. suffix
                     end
+                    local function resize(time)
+                        if not wrap then return end
+                        local count = 0
+                        for _, entry in ipairs(rows) do
+                            if entry.Frame.Visible then count = count + 1 end
+                        end
+                        local height = (opened and count > 0) and count * 30 + 8 or 0
+                        if height > 0 then wrap.Visible = true end
+                        tween(wrap, time, { Size = UDim2.new(1, 0, 0, height) })
+                        if height == 0 then
+                            task.delay(time, function()
+                                if wrap.Size.Y.Offset < 1 then wrap.Visible = false end
+                            end)
+                        end
+                    end
                     local function show(on, instant)
+                        opened = on
                         for _, entry in ipairs(rows) do
                             entry.Shown = on
-                            local frame = entry.Frame
-                            frame.ClipsDescendants = true
-                            if on then frame.Visible = true end
-                            tween(frame, instant and 0 or 0.25, { Size = UDim2.new(1, 0, 0, on and 30 or 0) })
-                            if not on then
-                                task.delay(instant and 0 or 0.25, function()
-                                    if entry.Shown == false then frame.Visible = false end
-                                end)
-                            end
+                            -- rows stay drawn while the box folds shut
+                            if on then entry.Frame.Visible = true end
                         end
-                        applySearch()
+                        if on then applySearch() end
+                        resize(instant and 0 or 0.3)
                     end
                     local toggle = target:AddToggle({
                         Name = opts.Name or key .. " ESP", Default = opts.Default == true, Flag = opts.Flag,
@@ -1697,7 +1779,24 @@ function Library:CreateWindow(opts)
                     if extras then
                         local first = #target.Rows + 1
                         extras(target, opts, flag)
-                        for i = first, #target.Rows do table.insert(rows, target.Rows[i]) end
+                        if target.Rows[first] then
+                            wrap = new("Frame", {
+                                LayoutOrder = first, Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1,
+                                ClipsDescendants = true, Visible = false,
+                            }, target.Rows[first].Frame.Parent)
+                            local inner = new("Frame", {
+                                Position = UDim2.fromOffset(10, 2), Size = UDim2.new(1, -18, 1, -8),
+                                BackgroundColor3 = C.Window, ClipsDescendants = true,
+                            }, wrap)
+                            corner(inner, 6)
+                            stroke(inner)
+                            list(inner, 0)
+                            for i = first, #target.Rows do
+                                table.insert(rows, target.Rows[i])
+                                target.Rows[i].Frame.Parent = inner
+                            end
+                            table.insert(Window.AfterSearch, function() resize(0.2) end)
+                        end
                     end
                     ready = true
                     api:Set(key, toggle:Get())
