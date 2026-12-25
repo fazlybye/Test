@@ -1236,243 +1236,329 @@ function Library:CreateWindow(opts)
 
             function section:AddPreview(o)
                 o = o or {}
-                local holder = row(o.Name or "Preview", o.Height or 220)
+                local holder = row(o.Name or "Preview", o.Height or 260)
                 local screen = new("Frame", {
                     Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -16, 1, -16), BackgroundTransparency = 1,
                 }, holder)
+                local rgb = Color3.fromRGB
+                -- values copied from the five RunTime ESP scripts
                 local style = {
-                    Color = o.Color or C.Accent, TextColor = C.Text, TextSize = 11, Thickness = 1,
-                    BoxStyle = "Full", Fill = false, FillTransparency = 0.8, HealthSide = "Left",
-                    NameText = Players.LocalPlayer.DisplayName, DistanceText = "100 studs", Background = C.Window,
+                    Box = {
+                        MainColor = rgb(0, 0, 0), OutlineColor = rgb(255, 255, 255), GlowColor = rgb(0, 0, 0),
+                        CornerSize = 0.20, MainThickness = 2, OutlineThickness = 5, GlowEnabled = true,
+                        GlowLayers = 4, GlowSpread = 22, OutlineTransparency = 0.05, MainTransparency = 0,
+                        Pulse = true, PulseSpeed = 2, PulseAmount = 0.10, FullSizeBox = 45, MinScale = 0.3,
+                        ImageId = "rbxassetid://138773730625079", ImageTransparency = 0.3, ImageSize = 0.38,
+                        ImageMaxRatio = 0.42, ImageMinSize = 3, ImageMaxSize = 68, ImagePadding = 2,
+                        ImageFadeStart = 10, ImageFadeEnd = 40,
+                    },
+                    Skeleton = { Color = rgb(255, 255, 255), BaseThickness = 1.5 },
+                    Name = {
+                        Color = rgb(255, 255, 255), UsernameColor = rgb(180, 180, 180), Outline = true,
+                        OutlineColor = rgb(0, 0, 0), HeightRatio = 0.12, MaxSize = 20, MinSize = 6,
+                        UsernameSizeOffset = 2, UsernameMinSize = 5, Gap = 4, UsernameGap = 1,
+                    },
+                    Highlight = {
+                        FillColor = rgb(0, 0, 0), OutlineColor = rgb(255, 255, 255),
+                        FillTransparency = 0.65, OutlineTransparency = 0,
+                    },
+                    Health = {
+                        Width = 5, Gap = 6, BackgroundColor = rgb(12, 12, 12), BackgroundTransparency = 0.15,
+                        BorderThickness = 1, DamageDropTime = 0.30, TopColor = rgb(50, 255, 50),
+                        MiddleColor = rgb(255, 255, 0), BottomColor = rgb(255, 35, 35),
+                        OutlineWhite = rgb(255, 255, 255), OutlineBlack = rgb(0, 0, 0),
+                        OutlineAnimationTime = 1.0, GlowEnabled = true, GlowTransparency = 0.60,
+                    },
                 }
-                local look = {
-                    MainColor = Color3.fromRGB(0, 0, 0), OutlineColor = Color3.fromRGB(255, 255, 255),
-                    GlowColor = Color3.fromRGB(0, 0, 0), CornerSize = 0.20, MainThickness = 2,
-                    OutlineThickness = 5, GlowEnabled = true, GlowLayers = 4, GlowSpread = 22,
-                    OutlineTransparency = 0.05, MainTransparency = 0, Pulse = true, PulseSpeed = 2,
-                    PulseAmount = 0.10, FullSizeBox = 45, MinScale = 0.3,
-                    ImageId = "rbxassetid://138773730625079", ImageTransparency = 0.3, ImageSize = 0.38,
-                    ImageMaxRatio = 0.42, ImageMinSize = 3, ImageMaxSize = 68, ImagePadding = 2,
-                    ImageFadeStart = 10, ImageFadeEnd = 40,
-                }
+                local flags = {}
+                for _, key in ipairs({ "Box", "Health", "Name", "Skeleton", "Highlight" }) do
+                    flags[key] = not (o.Toggles and o.Toggles[key] == false)
+                end
                 local function merge(changes)
-                    for k, v in pairs(changes) do
-                        if k == "Glow" then
-                            for key, value in pairs(v) do
-                                if look[key] ~= nil then look[key] = value end
+                    for group, values in pairs(changes) do
+                        if style[group] then
+                            for k, v in pairs(values) do
+                                if style[group][k] ~= nil then style[group][k] = v end
                             end
-                        elseif style[k] ~= nil then
-                            style[k] = v
                         end
                     end
                 end
                 merge(o.Style or {})
-                local flags = {}
-                for _, key in ipairs({ "Box", "Name", "Health", "Distance", "Tracer" }) do
-                    flags[key] = o[key] ~= false
-                end
-                local health, yaw = 100, 0
-                local stage, draw, box, nameTag, distanceTag, barBack, bar, tracer
-                local corners = {}
-                local glowRoot, image, bounds
-                local segments, builtLayers = {}, nil
+
+                local R15 = { "Head", "UpperTorso", "LowerTorso", "LeftUpperArm", "LeftLowerArm", "LeftHand",
+                    "RightUpperArm", "RightLowerArm", "RightHand", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+                    "RightUpperLeg", "RightLowerLeg", "RightFoot" }
+                local BONES15 = { { 1, 2 }, { 2, 3 }, { 2, 4 }, { 4, 5 }, { 5, 6 }, { 2, 7 }, { 7, 8 }, { 8, 9 },
+                    { 3, 10 }, { 10, 11 }, { 11, 12 }, { 3, 13 }, { 13, 14 }, { 14, 15 } }
+                local R6 = { "Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg" }
+                local BONES6 = { { 1, 2 }, { 2, 3 }, { 2, 4 }, { 2, 5 }, { 2, 6 } }
+
+                local health, yaw = 1, 0
+                local stage, draw, boxRoot, image, bounds, shownModel
+                local healthGlow, healthBar, healthBack, gradientBar, barGradient, empty, edge, edgeGradient
+                local displayName, userName
+                local segments, builtLayers, bones, shadows = {}, 0, {}, {}
 
                 local function round(v) return math.floor(v + 0.5) end
-
-                local function line(z, color, transparency)
-                    local frame = new("Frame", {
-                        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = color,
-                        BackgroundTransparency = transparency, ZIndex = z,
-                    }, glowRoot)
-                    new("UICorner", { CornerRadius = UDim.new(1, 0) }, frame)
-                    return frame
+                local function place(frame, x, y, w, h)
+                    local ui = scale.Scale
+                    frame.Position = UDim2.fromOffset(x / ui, y / ui)
+                    frame.Size = UDim2.fromOffset(w / ui, h / ui)
+                end
+                local function block(parent, z, color, transparency)
+                    return new("Frame", {
+                        BackgroundColor3 = color, BackgroundTransparency = transparency or 0, ZIndex = z,
+                    }, parent)
                 end
 
-                -- eight segments: two for each of the four corners
-                local function build()
-                    glowRoot:ClearAllChildren()
+                local function buildBox()
+                    local cfg = style.Box
+                    boxRoot:ClearAllChildren()
                     segments = {}
-                    builtLayers = look.GlowEnabled and math.clamp(look.GlowLayers, 0, 8) or 0
+                    builtLayers = cfg.GlowEnabled and math.clamp(cfg.GlowLayers, 0, 8) or 0
+                    local function line(z, color, transparency)
+                        local f = block(boxRoot, z, color, transparency)
+                        f.AnchorPoint = Vector2.new(0.5, 0.5)
+                        new("UICorner", { CornerRadius = UDim.new(1, 0) }, f)
+                        return f
+                    end
                     for right = 0, 1 do
                         for bottom = 0, 1 do
-                            for _, horizontal in ipairs({ true, false }) do
-                                local seg = { Right = right, Bottom = bottom, Horizontal = horizontal, Glow = {} }
+                            for _, flat in ipairs({ true, false }) do
+                                local seg = { Right = right, Bottom = bottom, Flat = flat, Glow = {} }
                                 for i = builtLayers, 1, -1 do
-                                    local alpha = math.clamp(0.82 + i * 0.035, 0, 0.97)
-                                    seg.Glow[i] = line(1, look.GlowColor, alpha)
+                                    seg.Glow[i] = line(1, cfg.GlowColor, math.clamp(0.82 + i * 0.035, 0, 0.97))
                                 end
-                                seg.Outline = line(10, look.OutlineColor, look.OutlineTransparency)
-                                seg.Main = line(11, look.MainColor, look.MainTransparency)
+                                seg.Outline = line(10, cfg.OutlineColor, cfg.OutlineTransparency)
+                                seg.Main = line(11, cfg.MainColor, cfg.MainTransparency)
                                 table.insert(segments, seg)
                             end
                         end
                     end
-                    image = new("ImageLabel", { BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit,
-                        ZIndex = 12 }, glowRoot)
+                    image = new("ImageLabel", {
+                        BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit, ZIndex = 12,
+                        Image = cfg.ImageId, ImageTransparency = cfg.ImageTransparency,
+                    }, boxRoot)
                 end
 
-                -- same maths as the in-game script, in screen pixels
-                local function drawGlow()
-                    if not bounds or not glowRoot.Visible then return end
+                local function drawBox()
+                    if not bounds or not boxRoot.Visible then return end
+                    local cfg = style.Box
                     local minX, minY, maxX, maxY = bounds[1], bounds[2], bounds[3], bounds[4]
                     local width, height = maxX - minX, maxY - minY
                     local small = math.min(width, height)
                     if small < 3 then return end
-                    local ui = scale.Scale
-                    local function place(frame, x, y, w, h)
-                        frame.Position = UDim2.fromOffset(x / ui, y / ui)
-                        frame.Size = UDim2.fromOffset(w / ui, h / ui)
-                    end
-
-                    local pulse = 1
-                    if look.Pulse then
-                        pulse = 1 + math.sin(os.clock() * look.PulseSpeed) * look.PulseAmount
-                    end
-                    local factor = math.clamp(small / look.FullSizeBox, look.MinScale, 1)
-                    local corner_ = math.min(math.clamp(small * look.CornerSize, 3, 50), width * 0.3, height * 0.3)
-                    local base = math.max(1, round(look.MainThickness * factor))
+                    local pulse = cfg.Pulse and 1 + math.sin(os.clock() * cfg.PulseSpeed) * cfg.PulseAmount or 1
+                    local factor = math.clamp(small / cfg.FullSizeBox, cfg.MinScale, 1)
+                    local cornerLength = math.min(math.clamp(small * cfg.CornerSize, 3, 50), width * 0.3, height * 0.3)
+                    local base = math.max(1, round(cfg.MainThickness * factor))
                     local thick = base >= 2 and math.max(2, round(base * pulse)) or base
-                    local pad = math.max(1, round((look.OutlineThickness - look.MainThickness) / 2 * factor))
-                    local outer = base + pad * 2
-                    local length = math.max(2, round(corner_))
-
+                    local pad = math.max(1, round((cfg.OutlineThickness - cfg.MainThickness) / 2 * factor))
+                    local outer, length = base + pad * 2, math.max(2, round(cornerLength))
                     for _, seg in ipairs(segments) do
                         local x = seg.Right == 1 and maxX or minX
                         local y = seg.Bottom == 1 and maxY or minY
-                        if seg.Horizontal then
-                            x = x + corner_ / 2 * (seg.Right == 1 and -1 or 1)
+                        local flat = seg.Flat
+                        if flat then
+                            x = x + cornerLength / 2 * (seg.Right == 1 and -1 or 1)
                         else
-                            y = y + corner_ / 2 * (seg.Bottom == 1 and -1 or 1)
+                            y = y + cornerLength / 2 * (seg.Bottom == 1 and -1 or 1)
                         end
                         x, y = round(x), round(y)
-                        local flat = seg.Horizontal
                         place(seg.Main, x, y, flat and length or thick, flat and thick or length)
                         place(seg.Outline, x, y, flat and length + pad * 2 or outer,
                             flat and outer or length + pad * 2)
                         for i, glow in ipairs(seg.Glow) do
-                            local spread = round(look.GlowSpread * factor * (i / builtLayers))
+                            local spread = round(cfg.GlowSpread * factor * (i / builtLayers))
                             place(glow, x, y, (flat and length or base) + spread,
                                 (flat and base or length) + spread)
                         end
                     end
-
                     local fade = math.clamp(
-                        (small - look.ImageFadeStart) / (look.ImageFadeEnd - look.ImageFadeStart), 0, 1)
-                    local inset = math.ceil(base / 2)
-                        + round((pad + math.floor(look.ImagePadding * factor)) * fade)
-                    local size = round(math.clamp(small * look.ImageSize, look.ImageMinSize, look.ImageMaxSize))
-                    size = math.min(size, math.max(2, round(small * look.ImageMaxRatio)))
-                    image.Visible = look.ImageId ~= "" and look.ImageId ~= "rbxassetid://0"
+                        (small - cfg.ImageFadeStart) / (cfg.ImageFadeEnd - cfg.ImageFadeStart), 0, 1)
+                    local inset = math.ceil(base / 2) + round((pad + math.floor(cfg.ImagePadding * factor)) * fade)
+                    local size = round(math.clamp(small * cfg.ImageSize, cfg.ImageMinSize, cfg.ImageMaxSize))
+                    size = math.min(size, math.max(2, round(small * cfg.ImageMaxRatio)))
                     place(image, round(minX) + inset, round(minY) + inset, size, size)
                 end
 
+                -- Highlight does not render inside a ViewportFrame, so flat white copies stand in:
+                -- four nudged copies behind the avatar make the outline, a tinted copy on top is the fill
+                local function buildShadows()
+                    if shownModel == stage.Model then return end
+                    shownModel = stage.Model
+                    for _, shadow in ipairs(shadows) do
+                        shadow.World:ClearAllChildren()
+                        local copy = stage.Model:Clone()
+                        for _, d in ipairs(copy:GetDescendants()) do
+                            if d:IsA("Decal") or d:IsA("Clothing") or d:IsA("ShirtGraphic")
+                                or d:IsA("SurfaceAppearance") or d:IsA("BodyColors") or d:IsA("CharacterMesh") then
+                                d:Destroy()
+                            elseif d:IsA("SpecialMesh") then
+                                d.TextureId = ""
+                            elseif d:IsA("BasePart") then
+                                d.Color, d.Material = Color3.new(1, 1, 1), Enum.Material.SmoothPlastic
+                                if d:IsA("MeshPart") then d.TextureID = "" end
+                                if d:IsA("UnionOperation") then d.UsePartColor = true end
+                            end
+                        end
+                        copy.Parent = shadow.World
+                    end
+                end
+
                 local function update()
-                    if not stage or not stage.Model then return end
+                    if not draw or not stage.Model then
+                        if draw then draw.Visible = false end
+                        return
+                    end
                     local view, camera = stage.View, stage.Camera
                     local size, center, extents = view.AbsoluteSize, stage.Center, stage.Extents
                     if size.X <= 0 or size.Y <= 0 then return end
+                    draw.Visible = true
+                    buildShadows()
                     local half = math.tan(math.rad(camera.FieldOfView / 2))
-                    local distance = extents.Y / (2 * half * 0.68) + math.max(extents.X, extents.Z) / 2
+                    local distance = extents.Y / (2 * half * 0.62) + math.max(extents.X, extents.Z) / 2
                     camera.CFrame = CFrame.lookAt(center + CFrame.Angles(0, yaw, 0) * Vector3.new(0, 0, -distance), center)
+                    local hl = style.Highlight
+                    for _, shadow in ipairs(shadows) do
+                        shadow.Camera.CFrame = camera.CFrame
+                        shadow.View.Visible = flags.Highlight
+                        shadow.View.ImageColor3 = shadow.Fill and hl.FillColor or hl.OutlineColor
+                        shadow.View.ImageTransparency = shadow.Fill and hl.FillTransparency or hl.OutlineTransparency
+                    end
 
-                    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
-                    for x = -1, 1, 2 do
-                        for y = -1, 1, 2 do
-                            for z = -1, 1, 2 do
-                                local point = center + Vector3.new(x * extents.X, y * extents.Y, z * extents.Z) / 2
-                                local at = project(camera, size.X / size.Y, point)
-                                if at then
-                                    minX, maxX = math.min(minX, at.X), math.max(maxX, at.X)
-                                    minY, maxY = math.min(minY, at.Y), math.max(maxY, at.Y)
-                                end
-                            end
+                    local function screenPoint(point)
+                        local at = project(camera, size.X / size.Y, point)
+                        return at and at * size
+                    end
+                    local lo = Vector2.new(math.huge, math.huge)
+                    local hi = -lo
+                    for i = 0, 7 do
+                        local sign = Vector3.new(i % 2, math.floor(i / 2) % 2, math.floor(i / 4)) * 2 - Vector3.one
+                        local at = screenPoint(center + extents * sign / 2)
+                        if at then lo, hi = lo:Min(at), hi:Max(at) end
+                    end
+                    if lo.X > hi.X then return end
+                    bounds = { lo.X, lo.Y, hi.X, hi.Y }
+                    local width, height, mid = hi.X - lo.X, hi.Y - lo.Y, (lo.X + hi.X) / 2
+                    local ui = scale.Scale
+
+                    boxRoot.Visible = flags.Box
+                    drawBox()
+
+                    local hp = style.Health
+                    local factor = math.clamp(math.min(width, height) / 45, 0.3, 1)
+                    local barWidth, x = hp.Width * factor, lo.X - (hp.Gap + hp.Width) * factor
+                    healthBar.Visible = flags.Health
+                    healthGlow.Visible = flags.Health and hp.GlowEnabled
+                    healthGlow.BackgroundTransparency = hp.GlowTransparency
+                    healthBack.BackgroundColor3 = hp.BackgroundColor
+                    healthBack.BackgroundTransparency = hp.BackgroundTransparency
+                    barGradient.Color = ColorSequence.new({
+                        ColorSequenceKeypoint.new(0, hp.TopColor), ColorSequenceKeypoint.new(0.5, hp.MiddleColor),
+                        ColorSequenceKeypoint.new(1, hp.BottomColor),
+                    })
+                    edge.Thickness = hp.BorderThickness
+                    edgeGradient.Color = ColorSequence.new({
+                        ColorSequenceKeypoint.new(0, hp.OutlineWhite), ColorSequenceKeypoint.new(0.5, hp.OutlineBlack),
+                        ColorSequenceKeypoint.new(1, hp.OutlineWhite),
+                    })
+                    place(healthBar, x, lo.Y, barWidth, height)
+                    place(healthGlow, x - 2 * factor, lo.Y - 2 * factor, barWidth + 4 * factor, height + 4 * factor)
+
+                    local nm = style.Name
+                    local textSize = math.max(nm.MinSize, round(math.clamp(height * nm.HeightRatio, nm.MinSize, nm.MaxSize)))
+                    local userSize = math.max(textSize - nm.UsernameSizeOffset, nm.UsernameMinSize)
+                    local ratio = textSize / nm.MaxSize
+                    local gap = math.max(2, round(nm.Gap * ratio))
+                    local lineGap = math.max(1, round(nm.UsernameGap * ratio))
+                    local top = lo.Y - textSize - lineGap - userSize - gap
+                    for _, tag in ipairs({
+                        { displayName, textSize, nm.Color, top },
+                        { userName, userSize, nm.UsernameColor, top + textSize + lineGap },
+                    }) do
+                        local text = tag[1]
+                        text.Visible = flags.Name
+                        text.TextSize, text.TextColor3 = round(tag[2] / ui), tag[3]
+                        text.TextStrokeColor3 = nm.OutlineColor
+                        text.TextStrokeTransparency = nm.Outline and 0 or 1
+                        place(text, mid, tag[4], 200, tag[2])
+                    end
+
+                    local humanoid = stage.Model:FindFirstChildOfClass("Humanoid")
+                    local r15 = humanoid and humanoid.RigType == Enum.HumanoidRigType.R15
+                    local names, pairsList = r15 and R15 or R6, r15 and BONES15 or BONES6
+                    local thickness = math.max(1, math.floor(style.Skeleton.BaseThickness + 0.5))
+                    for i, line in ipairs(bones) do
+                        local bone = pairsList[i]
+                        local first = bone and stage.Model:FindFirstChild(names[bone[1]])
+                        local second = bone and stage.Model:FindFirstChild(names[bone[2]])
+                        local a = first and screenPoint(first.Position)
+                        local b = second and screenPoint(second.Position)
+                        line.Visible = flags.Skeleton and a ~= nil and b ~= nil
+                        if line.Visible then
+                            local d, m = b - a, (a + b) / 2
+                            place(line, m.X, m.Y, d.Magnitude, thickness)
+                            line.Rotation = math.deg(math.atan2(d.Y, d.X))
+                            line.BackgroundColor3 = style.Skeleton.Color
                         end
                     end
-                    if minX > maxX then return end
-                    bounds = { minX * size.X, minY * size.Y, maxX * size.X, maxY * size.Y }
-                    drawGlow()
-                    local mid, right = (minX + maxX) / 2, style.HealthSide == "Right"
-                    box.Position = UDim2.fromScale(minX, minY)
-                    box.Size = UDim2.fromScale(maxX - minX, maxY - minY)
-                    nameTag.Position = UDim2.new(mid, 0, minY, -style.TextSize - 5)
-                    distanceTag.Position = UDim2.new(mid, 0, maxY, 2)
-                    barBack.Position = UDim2.new(right and maxX or minX, right and 7 or -4, minY, 0)
-                    barBack.Size = UDim2.new(0, 3, maxY - minY, 0)
-                    tracer.Position = UDim2.fromScale(mid, maxY)
-                    tracer.Size = UDim2.new(0, style.Thickness, math.max(1 - maxY, 0), 0)
                 end
 
-                local function paint()
-                    local ready = stage.Model ~= nil
-                    local full = style.BoxStyle ~= "Corner"
-                    local glowing = style.BoxStyle == "Glow"
-                    stage.View.BackgroundColor3 = style.Background
-                    box.Visible = ready and flags.Box and not glowing
-                    glowRoot.Visible = ready and flags.Box and glowing
-                    build()
-                    image.Image, image.ImageTransparency = look.ImageId, look.ImageTransparency
-                    box.BackgroundColor3 = style.Color
-                    box.BackgroundTransparency = style.Fill and style.FillTransparency or 1
-                    local edge = box:FindFirstChildOfClass("UIStroke")
-                    edge.Enabled, edge.Color, edge.Thickness = full, style.Color, style.Thickness
-                    for _, piece in ipairs(corners) do
-                        piece.Frame.Visible = not full
-                        piece.Frame.BackgroundColor3 = style.Color
-                        piece.Frame.Size = piece.Flat and UDim2.new(0.25, 0, 0, style.Thickness)
-                            or UDim2.new(0, style.Thickness, 0.18, 0)
-                    end
-                    nameTag.Visible, distanceTag.Visible = ready and flags.Name, ready and flags.Distance
-                    nameTag.Text, distanceTag.Text = style.NameText, style.DistanceText
-                    for _, t in ipairs({ nameTag, distanceTag }) do
-                        t.TextColor3, t.TextSize = style.TextColor, style.TextSize
-                        t.Size = UDim2.fromOffset(160, style.TextSize + 3)
-                    end
-                    barBack.Visible, tracer.Visible = ready and flags.Health, ready and flags.Tracer
-                    local a = health / 100
-                    tween(bar, 0.2, {
-                        Size = UDim2.fromScale(1, a),
-                        BackgroundColor3 = Color3.fromRGB(235, 70, 70):Lerp(Color3.fromRGB(80, 220, 110), a),
-                    })
-                    tracer.BackgroundColor3 = style.Color
-                    update()
-                end
-
+                local backdrop = block(screen, 0, C.Window)
+                corner(backdrop, 6)
                 local function refresh()
-                    if draw then paint() end
+                    if draw then update() end
+                end
+                for i, nudge in ipairs({ { -1.5, 0 }, { 1.5, 0 }, { 0, -1.5 }, { 0, 1.5 }, { 0, 0 } }) do
+                    local view = new("ViewportFrame", {
+                        Position = UDim2.fromOffset(nudge[1], nudge[2]), Size = UDim2.fromScale(1, 1),
+                        BackgroundTransparency = 1, Ambient = Color3.new(1, 1, 1), LightColor = Color3.new(),
+                        ZIndex = i == 5 and 3 or 1,
+                    }, screen)
+                    local camera = new("Camera", { FieldOfView = 30 }, view)
+                    view.CurrentCamera = camera
+                    shadows[i] = { View = view, Camera = camera, World = new("WorldModel", {}, view), Fill = i == 5 }
                 end
                 stage = avatarView(screen, refresh)
+                stage.View.BackgroundTransparency, stage.View.ZIndex = 1, 2
+
                 draw = new("Frame", {
-                    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 2,
+                    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true,
+                    ZIndex = 4, Visible = false,
                 }, screen)
-                glowRoot = new("Frame", {
-                    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 0,
-                }, draw)
-                box = new("Frame", {}, draw)
-                new("UIStroke", {}, box)
-                for x = 0, 1 do
-                    for y = 0, 1 do
-                        for _, flat in ipairs({ true, false }) do
-                            local frame = new("Frame", {
-                                AnchorPoint = Vector2.new(x, y), Position = UDim2.fromScale(x, y),
-                            }, box)
-                            table.insert(corners, { Frame = frame, Flat = flat })
-                        end
-                    end
+                boxRoot = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, draw)
+                buildBox()
+
+                healthGlow = block(draw, 19, Color3.new(1, 1, 1))
+                healthBar = new("Frame", { BackgroundTransparency = 1, ZIndex = 20 }, draw)
+                healthBack = block(healthBar, 1, Color3.new())
+                healthBack.Size, healthBack.ClipsDescendants = UDim2.fromScale(1, 1), true
+                gradientBar = block(healthBack, 1, Color3.new(1, 1, 1))
+                gradientBar.Size = UDim2.fromScale(1, 1)
+                barGradient = new("UIGradient", { Rotation = 90 }, gradientBar)
+                empty = block(healthBack, 2, Color3.new(), 0.25)
+                empty.AnchorPoint, empty.Position = Vector2.new(0, 1), UDim2.fromScale(0, 1)
+                empty.Size = UDim2.fromScale(1, 0)
+                edge = new("UIStroke", { Color = Color3.new(1, 1, 1) }, healthBack)
+                edgeGradient = new("UIGradient", { Rotation = 90 }, edge)
+
+                for i = 1, #BONES15 do
+                    bones[i] = block(draw, 25, style.Skeleton.Color)
+                    bones[i].AnchorPoint = Vector2.new(0.5, 0.5)
                 end
-                local function tag()
-                    return label(draw, "", UDim2.fromOffset(160, 14), nil, {
-                        AnchorPoint = Vector2.new(0.5, 0), TextStrokeTransparency = 0.4,
+                local function tag(text)
+                    return label(draw, text, UDim2.fromOffset(200, 14), nil, {
+                        AnchorPoint = Vector2.new(0.5, 0), Font = Enum.Font.Code, ZIndex = 30,
                         TextXAlignment = Enum.TextXAlignment.Center,
                     })
                 end
-                nameTag, distanceTag = tag(), tag()
-                barBack = new("Frame", { AnchorPoint = Vector2.new(1, 0), BackgroundColor3 = Color3.new() }, draw)
-                bar = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1) }, barBack)
-                tracer = new("Frame", { AnchorPoint = Vector2.new(0.5, 0) }, draw)
+                displayName = tag(Players.LocalPlayer.DisplayName)
+                userName = tag("@" .. Players.LocalPlayer.Name)
 
                 -- drag sideways to spin the avatar
                 local hit = new("TextButton", {
-                    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 3,
+                    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 40,
                 }, draw)
                 connect(hit.InputBegan, function(input)
                     if not isPress(input) then return end
@@ -1482,32 +1568,34 @@ function Library:CreateWindow(opts)
                         update()
                     end)
                 end)
+                connect(game:GetService("RunService").RenderStepped, function()
+                    if not draw.Visible or not main.Visible then return end
+                    local speed = 180 / math.max(style.Health.OutlineAnimationTime, 0.05)
+                    edgeGradient.Rotation = 90 + (os.clock() * speed) % 360
+                    if style.Box.Pulse then drawBox() end
+                end)
 
                 local api = {}
                 function api:Set(key, value)
                     if flags[key] == nil then return end
                     flags[key] = value == true
-                    paint()
+                    update()
                 end
                 function api:SetStyle(changes)
                     merge(changes)
-                    paint()
+                    buildBox()
+                    update()
                 end
-                function api:SetColor(value)
-                    api:SetStyle({ Color = value, Glow = { OutlineColor = value } })
-                end
-                connect(game:GetService("RunService").RenderStepped, function()
-                    if look.Pulse and glowRoot.Parent and main.Visible then drawGlow() end
-                end)
                 function api:SetHealth(value)
                     value = tonumber(value)
                     if not value or value ~= value then return end
-                    health = math.clamp(value, 0, 100)
-                    paint()
+                    health = math.clamp(value, 0, 100) / 100
+                    tween(empty, style.Health.DamageDropTime, { Size = UDim2.fromScale(1, 1 - health) },
+                        Enum.EasingStyle.Quart)
                 end
                 function api:Refresh() stage.Load() end
 
-                paint()
+                update()
                 return api
             end
 
