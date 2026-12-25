@@ -1245,7 +1245,28 @@ function Library:CreateWindow(opts)
                     BoxStyle = "Full", Fill = false, FillTransparency = 0.8, HealthSide = "Left",
                     NameText = Players.LocalPlayer.DisplayName, DistanceText = "100 studs", Background = C.Window,
                 }
-                for k, v in pairs(o.Style or {}) do style[k] = v end
+                local look = {
+                    MainColor = Color3.fromRGB(0, 0, 0), OutlineColor = Color3.fromRGB(255, 255, 255),
+                    GlowColor = Color3.fromRGB(0, 0, 0), CornerSize = 0.20, MainThickness = 2,
+                    OutlineThickness = 5, GlowEnabled = true, GlowLayers = 4, GlowSpread = 22,
+                    OutlineTransparency = 0.05, MainTransparency = 0, Pulse = true, PulseSpeed = 2,
+                    PulseAmount = 0.10, FullSizeBox = 45, MinScale = 0.3,
+                    ImageId = "rbxassetid://138773730625079", ImageTransparency = 0.3, ImageSize = 0.38,
+                    ImageMaxRatio = 0.42, ImageMinSize = 3, ImageMaxSize = 68, ImagePadding = 2,
+                    ImageFadeStart = 10, ImageFadeEnd = 40,
+                }
+                local function merge(changes)
+                    for k, v in pairs(changes) do
+                        if k == "Glow" then
+                            for key, value in pairs(v) do
+                                if look[key] ~= nil then look[key] = value end
+                            end
+                        elseif style[k] ~= nil then
+                            style[k] = v
+                        end
+                    end
+                end
+                merge(o.Style or {})
                 local flags = {}
                 for _, key in ipairs({ "Box", "Name", "Health", "Distance", "Tracer" }) do
                     flags[key] = o[key] ~= false
@@ -1253,6 +1274,97 @@ function Library:CreateWindow(opts)
                 local health, yaw = 100, 0
                 local stage, draw, box, nameTag, distanceTag, barBack, bar, tracer
                 local corners = {}
+                local glowRoot, image, bounds
+                local segments, builtLayers = {}, nil
+
+                local function round(v) return math.floor(v + 0.5) end
+
+                local function line(z, color, transparency)
+                    local frame = new("Frame", {
+                        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = color,
+                        BackgroundTransparency = transparency, ZIndex = z,
+                    }, glowRoot)
+                    new("UICorner", { CornerRadius = UDim.new(1, 0) }, frame)
+                    return frame
+                end
+
+                -- eight segments: two for each of the four corners
+                local function build()
+                    glowRoot:ClearAllChildren()
+                    segments = {}
+                    builtLayers = look.GlowEnabled and math.clamp(look.GlowLayers, 0, 8) or 0
+                    for right = 0, 1 do
+                        for bottom = 0, 1 do
+                            for _, horizontal in ipairs({ true, false }) do
+                                local seg = { Right = right, Bottom = bottom, Horizontal = horizontal, Glow = {} }
+                                for i = builtLayers, 1, -1 do
+                                    local alpha = math.clamp(0.82 + i * 0.035, 0, 0.97)
+                                    seg.Glow[i] = line(1, look.GlowColor, alpha)
+                                end
+                                seg.Outline = line(10, look.OutlineColor, look.OutlineTransparency)
+                                seg.Main = line(11, look.MainColor, look.MainTransparency)
+                                table.insert(segments, seg)
+                            end
+                        end
+                    end
+                    image = new("ImageLabel", { BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit,
+                        ZIndex = 12 }, glowRoot)
+                end
+
+                -- same maths as the in-game script, in screen pixels
+                local function drawGlow()
+                    if not bounds or not glowRoot.Visible then return end
+                    local minX, minY, maxX, maxY = bounds[1], bounds[2], bounds[3], bounds[4]
+                    local width, height = maxX - minX, maxY - minY
+                    local small = math.min(width, height)
+                    if small < 3 then return end
+                    local ui = scale.Scale
+                    local function place(frame, x, y, w, h)
+                        frame.Position = UDim2.fromOffset(x / ui, y / ui)
+                        frame.Size = UDim2.fromOffset(w / ui, h / ui)
+                    end
+
+                    local pulse = 1
+                    if look.Pulse then
+                        pulse = 1 + math.sin(os.clock() * look.PulseSpeed) * look.PulseAmount
+                    end
+                    local factor = math.clamp(small / look.FullSizeBox, look.MinScale, 1)
+                    local corner_ = math.min(math.clamp(small * look.CornerSize, 3, 50), width * 0.3, height * 0.3)
+                    local base = math.max(1, round(look.MainThickness * factor))
+                    local thick = base >= 2 and math.max(2, round(base * pulse)) or base
+                    local pad = math.max(1, round((look.OutlineThickness - look.MainThickness) / 2 * factor))
+                    local outer = base + pad * 2
+                    local length = math.max(2, round(corner_))
+
+                    for _, seg in ipairs(segments) do
+                        local x = seg.Right == 1 and maxX or minX
+                        local y = seg.Bottom == 1 and maxY or minY
+                        if seg.Horizontal then
+                            x = x + corner_ / 2 * (seg.Right == 1 and -1 or 1)
+                        else
+                            y = y + corner_ / 2 * (seg.Bottom == 1 and -1 or 1)
+                        end
+                        x, y = round(x), round(y)
+                        local flat = seg.Horizontal
+                        place(seg.Main, x, y, flat and length or thick, flat and thick or length)
+                        place(seg.Outline, x, y, flat and length + pad * 2 or outer,
+                            flat and outer or length + pad * 2)
+                        for i, glow in ipairs(seg.Glow) do
+                            local spread = round(look.GlowSpread * factor * (i / builtLayers))
+                            place(glow, x, y, (flat and length or base) + spread,
+                                (flat and base or length) + spread)
+                        end
+                    end
+
+                    local fade = math.clamp(
+                        (small - look.ImageFadeStart) / (look.ImageFadeEnd - look.ImageFadeStart), 0, 1)
+                    local inset = math.ceil(base / 2)
+                        + round((pad + math.floor(look.ImagePadding * factor)) * fade)
+                    local size = round(math.clamp(small * look.ImageSize, look.ImageMinSize, look.ImageMaxSize))
+                    size = math.min(size, math.max(2, round(small * look.ImageMaxRatio)))
+                    image.Visible = look.ImageId ~= "" and look.ImageId ~= "rbxassetid://0"
+                    place(image, round(minX) + inset, round(minY) + inset, size, size)
+                end
 
                 local function update()
                     if not stage or not stage.Model then return end
@@ -1277,6 +1389,8 @@ function Library:CreateWindow(opts)
                         end
                     end
                     if minX > maxX then return end
+                    bounds = { minX * size.X, minY * size.Y, maxX * size.X, maxY * size.Y }
+                    drawGlow()
                     local mid, right = (minX + maxX) / 2, style.HealthSide == "Right"
                     box.Position = UDim2.fromScale(minX, minY)
                     box.Size = UDim2.fromScale(maxX - minX, maxY - minY)
@@ -1291,8 +1405,12 @@ function Library:CreateWindow(opts)
                 local function paint()
                     local ready = stage.Model ~= nil
                     local full = style.BoxStyle ~= "Corner"
+                    local glowing = style.BoxStyle == "Glow"
                     stage.View.BackgroundColor3 = style.Background
-                    box.Visible = ready and flags.Box
+                    box.Visible = ready and flags.Box and not glowing
+                    glowRoot.Visible = ready and flags.Box and glowing
+                    build()
+                    image.Image, image.ImageTransparency = look.ImageId, look.ImageTransparency
                     box.BackgroundColor3 = style.Color
                     box.BackgroundTransparency = style.Fill and style.FillTransparency or 1
                     local edge = box:FindFirstChildOfClass("UIStroke")
@@ -1326,6 +1444,9 @@ function Library:CreateWindow(opts)
                 draw = new("Frame", {
                     Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 2,
                 }, screen)
+                glowRoot = new("Frame", {
+                    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 0,
+                }, draw)
                 box = new("Frame", {}, draw)
                 new("UIStroke", {}, box)
                 for x = 0, 1 do
@@ -1369,12 +1490,15 @@ function Library:CreateWindow(opts)
                     paint()
                 end
                 function api:SetStyle(changes)
-                    for k, v in pairs(changes) do
-                        if style[k] ~= nil then style[k] = v end
-                    end
+                    merge(changes)
                     paint()
                 end
-                function api:SetColor(value) api:SetStyle({ Color = value }) end
+                function api:SetColor(value)
+                    api:SetStyle({ Color = value, Glow = { OutlineColor = value } })
+                end
+                connect(game:GetService("RunService").RenderStepped, function()
+                    if look.Pulse and glowRoot.Parent and main.Visible then drawGlow() end
+                end)
                 function api:SetHealth(value)
                     value = tonumber(value)
                     if not value or value ~= value then return end
