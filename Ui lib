@@ -6,6 +6,9 @@ local TweenService = game:GetService("TweenService")
 
 local Library = { Flags = {} }
 
+local LOGO = "rbxassetid://138773730625079"
+local VERSION_URL = "https://raw.githubusercontent.com/fazlybye/Version/refs/heads/main/Runtime%20Version"
+
 local C = {
     Window = Color3.fromRGB(12, 13, 19),
     Sidebar = Color3.fromRGB(19, 20, 28),
@@ -240,19 +243,31 @@ function Library:CreateWindow(opts)
     -- sidebar
     local side = new("Frame", { Size = UDim2.new(0, 150, 1, 0), BackgroundColor3 = C.Sidebar }, main)
     corner(side, 8)
-    local logo = label(side, opts.Logo or "NL", UDim2.fromOffset(30, 30), UDim2.fromOffset(10, 12), {
-        BackgroundTransparency = 0, BackgroundColor3 = C.Control, Font = Enum.Font.GothamBold,
-        TextSize = 15, TextColor3 = C.Accent, TextXAlignment = Enum.TextXAlignment.Center,
-    })
+    local logo = new("ImageLabel", {
+        Position = UDim2.fromOffset(10, 12), Size = UDim2.fromOffset(30, 30),
+        BackgroundColor3 = C.Control, ScaleType = Enum.ScaleType.Fit,
+    }, side)
     corner(logo, 6)
-    label(side, opts.Title or "Neverlose", UDim2.new(1, -52, 0, 16), UDim2.fromOffset(46, 12),
-        { Font = Enum.Font.GothamBold, TextSize = 13 })
-    label(side, opts.Subtitle or "", UDim2.new(1, -52, 0, 12), UDim2.fromOffset(46, 29),
+    applyIcon(logo, opts.Logo or LOGO)
+    local title = label(side, opts.Title or "RunTime", UDim2.new(1, -52, 0, 16), UDim2.fromOffset(46, 12),
+        { Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.new(1, 1, 1) })
+    new("UIGradient", {
+        Rotation = 90,
+        Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0, 0, 0)),
+    }, title)
+    local version = label(side, opts.Subtitle or "", UDim2.new(1, -52, 0, 12), UDim2.fromOffset(46, 29),
         { TextSize = 9, TextColor3 = C.Muted })
-    label(side, opts.Category or "Menu", UDim2.new(1, -20, 0, 14), UDim2.fromOffset(12, 58),
-        { TextSize = 10, TextColor3 = C.Muted })
+    task.spawn(function()
+        local ok, body = pcall(function() return game:HttpGet(opts.VersionUrl or VERSION_URL) end)
+        local text = ok and type(body) == "string" and string.match(body, "^%s*([^\r\n]-)%s*[\r\n]*$")
+        if text and #text > 0 and #text <= 32 and version.Parent then
+            version.Text = text
+        else
+            warn("NeverUI: version file could not be read")
+        end
+    end)
     local tabList = new("ScrollingFrame", {
-        Position = UDim2.fromOffset(8, 76), Size = UDim2.new(1, -16, 1, -128),
+        Position = UDim2.fromOffset(8, 56), Size = UDim2.new(1, -16, 1, -108),
         BackgroundTransparency = 1, ScrollBarThickness = 0,
         CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
     }, side)
@@ -690,10 +705,31 @@ function Library:CreateWindow(opts)
         applySearch()
     end
 
-    function Window:AddTab(name, icon)
+    local categories, looseTabs = 0, 0
+
+    -- tabs sort by category first, so a tab can be added to any category at any time
+    function Window:AddCategory(name)
+        categories = categories + 1
+        local category = { Index = categories, Count = 0 }
+        label(tabList, name, UDim2.new(1, 0, 0, 22), nil, {
+            LayoutOrder = category.Index * 1000, TextSize = 10, TextColor3 = C.Muted,
+            TextYAlignment = Enum.TextYAlignment.Bottom,
+        })
+        function category:AddTab(tabName, icon)
+            self.Count = self.Count + 1
+            return Window:AddTab(tabName, icon, self.Index * 1000 + self.Count)
+        end
+        return category
+    end
+
+    function Window:AddTab(name, icon, order)
         local tab = { Sections = {} }
+        if not order then
+            looseTabs = looseTabs + 1
+            order = looseTabs
+        end
         tab.Button = new("TextButton", {
-            LayoutOrder = #Window.Tabs + 1,
+            LayoutOrder = order,
             Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.Control,
             BackgroundTransparency = 1, Text = "",
         }, tabList)
@@ -701,14 +737,14 @@ function Library:CreateWindow(opts)
         springy(tab.Button)
         local image = new("ImageLabel", {
             Position = UDim2.fromOffset(7, 6), Size = UDim2.fromOffset(16, 16),
-            BackgroundTransparency = 1, ImageColor3 = C.Accent, Visible = false,
+            BackgroundTransparency = 1, ImageColor3 = C.Text, Visible = false,
         }, tab.Button)
         -- the ring stays as the fallback when no icon is given or it cannot load
         local ring = new("Frame", {
             Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(10, 10), BackgroundTransparency = 1,
         }, tab.Button)
         corner(ring, 5)
-        new("UIStroke", { Color = C.Accent, Thickness = 1.5 }, ring)
+        new("UIStroke", { Color = C.Text, Thickness = 1.5 }, ring)
         function tab:SetIcon(newIcon)
             local ok = applyIcon(image, newIcon)
             image.Visible, ring.Visible = ok, not ok
