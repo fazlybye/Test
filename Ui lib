@@ -487,7 +487,7 @@ function Library:CreateWindow(opts)
         for _, section in ipairs(current.Sections) do
             local any = false
             for _, row in ipairs(section.Rows) do
-                local show = q == "" or string.find(row.Name, q, 1, true) ~= nil
+                local show = row.Shown ~= false and (q == "" or string.find(row.Name, q, 1, true) ~= nil)
                 row.Frame.Visible = show
                 any = any or show
             end
@@ -745,10 +745,13 @@ function Library:CreateWindow(opts)
             local frameSize = boxSize -- camera framing stays put while resizing
             local enabled, selected, mode, opened = o.Default == true, false, "Move", false
             local yaw, pitch = math.rad(25), math.rad(12)
-            local stage, screen, draw, block, toolbar, toggleTrack, toggleKnob
+            local stage, screen, draw, block, toolbar
             local edges, handles, stems, points, boxes, modeButtons = {}, {}, {}, {}, {}, {}
             local rect
             local roundings = {}
+            local show = { Toggle = true, Size = true, Offset = true }
+            for k, v in pairs(o.Elements or {}) do show[k] = v end
+            local toggles = {}
             local grow = new("NumberValue", { Value = enabled and 1 or 0 }, card)
 
             local function setLine(line, a, b, size, thickness)
@@ -793,6 +796,8 @@ function Library:CreateWindow(opts)
                 if grow.Value <= 0.01 then return end
                 draw.Visible = true
                 block.Size, block.CFrame, block.Transparency = shown, CFrame.new(offset), 0.75
+                -- 0.05 stud outline converted to pixels at the current zoom
+                local outline = math.max(1, math.floor(0.05 * size.Y / (2 * distance * half) / scale.Scale + 0.5))
 
                 local corners, lo, hi = {}, Vector2.new(math.huge, math.huge), Vector2.new(-math.huge, -math.huge)
                 for i = 0, 7 do
@@ -805,8 +810,7 @@ function Library:CreateWindow(opts)
                 for _, edge in ipairs(edges) do
                     local a, b = corners[edge.From], corners[edge.To]
                     if a and b then
-                        setLine(edge.Line, a, b, size, selected and 2 or 1)
-                        edge.Line.BackgroundColor3 = selected and C.Text or C.Accent
+                        setLine(edge.Line, a, b, size, selected and outline + 1 or outline)
                     else
                         edge.Line.Visible = false
                     end
@@ -868,7 +872,7 @@ function Library:CreateWindow(opts)
             }, card)
             stage = avatarView(screen, update)
             block = new("Part", {
-                Anchored = true, Color = C.Accent, Material = Enum.Material.SmoothPlastic, Transparency = 1,
+                Anchored = true, Color = Color3.new(), Material = Enum.Material.SmoothPlastic, Transparency = 1,
             }, stage.World)
             draw = new("Frame", {
                 Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 2,
@@ -879,7 +883,7 @@ function Library:CreateWindow(opts)
             for i = 0, 7 do
                 for _, bit in ipairs({ 1, 2, 4 }) do
                     if math.floor(i / bit) % 2 == 0 then
-                        table.insert(edges, { From = i, To = i + bit, Line = line(C.Accent) })
+                        table.insert(edges, { From = i, To = i + bit, Line = line(Color3.new(1, 1, 1)) })
                     end
                 end
             end
@@ -984,23 +988,11 @@ function Library:CreateWindow(opts)
                 Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, barHeight),
                 BackgroundColor3 = C.Sidebar, Active = true,
             }, card)
-            local function heading(text, x)
-                label(drawer, text, UDim2.new(0.3, 0, 0, 16), UDim2.new(x, 0, 0, 6),
-                    { Font = Enum.Font.GothamBold })
-            end
-            heading("Reach", 0.04)
-            heading("Size", 0.34)
-            heading("Offset", 0.67)
-
-            toggleTrack = new("TextButton", {
-                Position = UDim2.new(0.04, 0, 0, 34), Size = UDim2.fromOffset(40, 20), Text = "",
-            }, drawer)
-            corner(toggleTrack, 10)
-            toggleKnob = new("Frame", { Size = UDim2.fromOffset(16, 16), BackgroundColor3 = C.Text }, toggleTrack)
-            corner(toggleKnob, 8)
             local function paintToggle(time)
-                tween(toggleTrack, time, { BackgroundColor3 = enabled and C.Accent or C.Off })
-                tween(toggleKnob, time, { Position = UDim2.fromOffset(enabled and 22 or 2, 2) })
+                for _, t in ipairs(toggles) do
+                    tween(t.Track, time, { BackgroundColor3 = enabled and C.Accent or C.Off })
+                    tween(t.Knob, time, { Position = UDim2.fromOffset(enabled and 22 or 2, 2) })
+                end
             end
             local function setEnabled(value)
                 enabled = value == true
@@ -1008,21 +1000,28 @@ function Library:CreateWindow(opts)
                 paintToggle(0.2)
                 tween(grow, 0.25, { Value = enabled and 1 or 0 })
             end
-            connect(toggleTrack.Activated, function()
-                setEnabled(not enabled)
-                emit()
-            end)
-
-            for column, kind in ipairs({ "Size", "Offset" }) do
-                local x = column == 1 and 0.34 or 0.67
+            local function makeToggle(parent, position)
+                local track = new("TextButton", {
+                    Position = position, Size = UDim2.fromOffset(40, 20), Text = "",
+                }, parent)
+                corner(track, 10)
+                local knob = new("Frame", { Size = UDim2.fromOffset(16, 16), BackgroundColor3 = C.Text }, track)
+                corner(knob, 8)
+                table.insert(toggles, { Track = track, Knob = knob })
+                connect(track.Activated, function()
+                    setEnabled(not enabled)
+                    emit()
+                end)
+            end
+            local function makeInputs(parent, kind, x, y, width, gap)
                 for i, name in ipairs({ "X", "Y", "Z" }) do
-                    local y = 26 + (i - 1) * 25
-                    label(drawer, name, UDim2.fromOffset(12, 20), UDim2.new(x, 0, 0, y), { TextColor3 = TINT[i] })
+                    local at = y + (i - 1) * gap
+                    label(parent, name, UDim2.fromOffset(12, 20), UDim2.new(x, 0, 0, at), { TextColor3 = TINT[i] })
                     local input = new("TextBox", {
-                        Position = UDim2.new(x, 16, 0, y), Size = UDim2.new(0.3, -26, 0, 20),
+                        Position = UDim2.new(x, 16, 0, at), Size = UDim2.new(width, -16, 0, gap - 5),
                         BackgroundColor3 = C.Control, TextColor3 = C.Text, Font = Enum.Font.Gotham,
                         TextSize = 11, ClearTextOnFocus = false, Text = "",
-                    }, drawer)
+                    }, parent)
                     corner(input)
                     table.insert(boxes, { Box = input, Kind = kind, Axis = i })
                     connect(input.FocusLost, function()
@@ -1030,6 +1029,68 @@ function Library:CreateWindow(opts)
                     end)
                 end
             end
+            local bold = { Font = Enum.Font.GothamBold }
+            local function heading(parent, text, x, y)
+                label(parent, text, UDim2.new(0.3, 0, 0, 16), UDim2.new(x, 0, 0, y), bold)
+            end
+
+            if show.Toggle then
+                heading(drawer, "Reach", 0.04, 6)
+                makeToggle(drawer, UDim2.new(0.04, 0, 0, 34))
+            end
+            if show.Size then
+                heading(drawer, "Size", 0.34, 6)
+                makeInputs(drawer, "Size", 0.34, 26, 0.26, 25)
+            end
+            if show.Offset then
+                heading(drawer, "Offset", 0.67, 6)
+                makeInputs(drawer, "Offset", 0.67, 26, 0.26, 25)
+            end
+
+            -- Simple view: plain controls, no preview
+            local panel = new("Frame", {
+                Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.Section, Visible = false, ZIndex = 5,
+            }, card)
+            corner(panel, 8)
+            if show.Toggle then
+                heading(panel, "Reach", 0.06, 10)
+                makeToggle(panel, UDim2.new(0.06, 0, 0, 36))
+            end
+            if show.Size then
+                heading(panel, "Size", 0.06, 70)
+                makeInputs(panel, "Size", 0.06, 94, 0.38, 32)
+            end
+            if show.Offset then
+                heading(panel, "Offset", 0.56, 40)
+                makeInputs(panel, "Offset", 0.56, 62, 0.38, 32)
+            end
+
+            local function cornerButton(parent, text)
+                local b = new("TextButton", {
+                    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 8),
+                    Size = UDim2.fromOffset(66, 20), BackgroundColor3 = C.Control, Text = text,
+                    TextColor3 = C.Text, Font = Enum.Font.GothamMedium, TextSize = 11, ZIndex = 6,
+                }, parent)
+                corner(b, 5)
+                springy(b)
+                return b
+            end
+            local simpleButton = cornerButton(card, "Simple")
+            local advancedButton = cornerButton(panel, "Advanced")
+            local function setSimple(on)
+                endDrag()
+                screen.Visible, drawer.Visible, pull.Visible = not on, not on, not on
+                simpleButton.Visible, panel.Visible = not on, on
+                if on then
+                    panel.Position = UDim2.fromOffset(24, 0)
+                    tween(panel, 0.25, { Position = UDim2.new() })
+                else
+                    update()
+                end
+            end
+            connect(simpleButton.Activated, function() setSimple(true) end)
+            connect(advancedButton.Activated, function() setSimple(false) end)
+            if o.Simple then setSimple(true) end
 
             connect(pull.Activated, function()
                 opened = not opened
@@ -1247,7 +1308,7 @@ function Library:CreateWindow(opts)
                         MainColor = rgb(0, 0, 0), OutlineColor = rgb(255, 255, 255), GlowColor = rgb(0, 0, 0),
                         CornerSize = 0.20, MainThickness = 2, OutlineThickness = 5, GlowEnabled = true,
                         GlowLayers = 4, GlowSpread = 22, OutlineTransparency = 0.05, MainTransparency = 0,
-                        Pulse = true, PulseSpeed = 2, PulseAmount = 0.10, FullSizeBox = 45, MinScale = 0.3,
+                        Pulse = true, PulseSpeed = 2, PulseAmount = 0.10, FullSizeBox = 45, MinScale = 0.3, Style = "Corner",
                         ImageId = "rbxassetid://138773730625079", ImageTransparency = 0.3, ImageSize = 0.38,
                         ImageMaxRatio = 0.42, ImageMinSize = 3, ImageMaxSize = 68, ImagePadding = 2,
                         ImageFadeStart = 10, ImageFadeEnd = 40,
@@ -1257,6 +1318,7 @@ function Library:CreateWindow(opts)
                         Color = rgb(255, 255, 255), UsernameColor = rgb(180, 180, 180), Outline = true,
                         OutlineColor = rgb(0, 0, 0), HeightRatio = 0.12, MaxSize = 20, MinSize = 6,
                         UsernameSizeOffset = 2, UsernameMinSize = 5, Gap = 4, UsernameGap = 1,
+                        Size = 0, HideDisplay = false, HideUsername = false, -- Size 0 = follow box height
                     },
                     Highlight = {
                         FillColor = rgb(0, 0, 0), OutlineColor = rgb(255, 255, 255),
@@ -1272,7 +1334,7 @@ function Library:CreateWindow(opts)
                 }
                 local flags = {}
                 for _, key in ipairs({ "Box", "Health", "Name", "Skeleton", "Highlight" }) do
-                    flags[key] = not (o.Toggles and o.Toggles[key] == false)
+                    flags[key] = false
                 end
                 local function merge(changes)
                     for group, values in pairs(changes) do
@@ -1359,10 +1421,13 @@ function Library:CreateWindow(opts)
                         local x = seg.Right == 1 and maxX or minX
                         local y = seg.Bottom == 1 and maxY or minY
                         local flat = seg.Flat
+                        local reach = cornerLength
+                        if cfg.Style == "Full" then reach = (flat and width or height) / 2 end
+                        length = math.max(2, round(reach + (cfg.Style == "Full" and thick or 0)))
                         if flat then
-                            x = x + cornerLength / 2 * (seg.Right == 1 and -1 or 1)
+                            x = x + reach / 2 * (seg.Right == 1 and -1 or 1)
                         else
-                            y = y + cornerLength / 2 * (seg.Bottom == 1 and -1 or 1)
+                            y = y + reach / 2 * (seg.Bottom == 1 and -1 or 1)
                         end
                         x, y = round(x), round(y)
                         place(seg.Main, x, y, flat and length or thick, flat and thick or length)
@@ -1468,17 +1533,21 @@ function Library:CreateWindow(opts)
 
                     local nm = style.Name
                     local textSize = math.max(nm.MinSize, round(math.clamp(height * nm.HeightRatio, nm.MinSize, nm.MaxSize)))
+                    if nm.Size > 0 then textSize = nm.Size end
                     local userSize = math.max(textSize - nm.UsernameSizeOffset, nm.UsernameMinSize)
                     local ratio = textSize / nm.MaxSize
                     local gap = math.max(2, round(nm.Gap * ratio))
                     local lineGap = math.max(1, round(nm.UsernameGap * ratio))
-                    local top = lo.Y - textSize - lineGap - userSize - gap
+                    local showDisplay = flags.Name and not nm.HideDisplay
+                    local showUser = flags.Name and not nm.HideUsername
+                    local userY = lo.Y - userSize - gap
+                    local displayY = (showUser and userY - lineGap or lo.Y - gap) - textSize
                     for _, tag in ipairs({
-                        { displayName, textSize, nm.Color, top },
-                        { userName, userSize, nm.UsernameColor, top + textSize + lineGap },
+                        { displayName, textSize, nm.Color, displayY, showDisplay },
+                        { userName, userSize, nm.UsernameColor, userY, showUser },
                     }) do
                         local text = tag[1]
-                        text.Visible = flags.Name
+                        text.Visible = tag[5]
                         text.TextSize, text.TextColor3 = round(tag[2] / ui), tag[3]
                         text.TextStrokeColor3 = nm.OutlineColor
                         text.TextStrokeTransparency = nm.Outline and 0 or 1
@@ -1594,6 +1663,98 @@ function Library:CreateWindow(opts)
                         Enum.EasingStyle.Quart)
                 end
                 function api:Refresh() stage.Load() end
+
+                local function addElement(key, opts, extras)
+                    opts = opts or {}
+                    local target = opts.Section or section
+                    local rows, ready = {}, false
+                    local function flag(suffix)
+                        return opts.Flag and opts.Flag .. suffix
+                    end
+                    local function show(on, instant)
+                        for _, entry in ipairs(rows) do
+                            entry.Shown = on
+                            local frame = entry.Frame
+                            frame.ClipsDescendants = true
+                            if on then frame.Visible = true end
+                            tween(frame, instant and 0 or 0.25, { Size = UDim2.new(1, 0, 0, on and 30 or 0) })
+                            if not on then
+                                task.delay(instant and 0 or 0.25, function()
+                                    if entry.Shown == false then frame.Visible = false end
+                                end)
+                            end
+                        end
+                        applySearch()
+                    end
+                    local toggle = target:AddToggle({
+                        Name = opts.Name or key .. " ESP", Default = opts.Default == true, Flag = opts.Flag,
+                        Callback = function(v)
+                            api:Set(key, v)
+                            if ready then show(v) end
+                            fire(opts.Callback, v)
+                        end,
+                    })
+                    if extras then
+                        local first = #target.Rows + 1
+                        extras(target, opts, flag)
+                        for i = first, #target.Rows do table.insert(rows, target.Rows[i]) end
+                    end
+                    ready = true
+                    api:Set(key, toggle:Get())
+                    show(toggle:Get(), true)
+                    return toggle
+                end
+
+                local function change(group, key, value, callback)
+                    api:SetStyle({ [group] = { [key] = value } })
+                    fire(callback, value)
+                end
+
+                function api:AddBox(opts)
+                    return addElement("Box", opts, function(target, cfg, flag)
+                        local function thickness(v)
+                            merge({ Box = { MainThickness = v, OutlineThickness = v + 3 } })
+                            buildBox()
+                            update()
+                        end
+                        local slider = target:AddSlider({
+                            Name = "Thickness", Min = 1, Max = 6, Default = cfg.Thickness or 2,
+                            Flag = flag("Thickness"),
+                            Callback = function(v) thickness(v) fire(cfg.OnThickness, v) end,
+                        })
+                        thickness(slider:Get())
+                        local picker = target:AddDropdown({
+                            Name = "Style", Options = { "Corner", "Full" }, Default = cfg.Style or "Corner",
+                            Flag = flag("Style"),
+                            Callback = function(v) change("Box", "Style", v, cfg.OnStyle) end,
+                        })
+                        merge({ Box = { Style = picker:Get() } })
+                        buildBox()
+                    end)
+                end
+                function api:AddName(opts)
+                    return addElement("Name", opts, function(target, cfg, flag)
+                        local slider = target:AddSlider({
+                            Name = "Text size", Min = 6, Max = 24, Default = cfg.TextSize or 16,
+                            Flag = flag("TextSize"),
+                            Callback = function(v) change("Name", "Size", v, cfg.OnTextSize) end,
+                        })
+                        merge({ Name = { Size = slider:Get() } })
+                        for _, item in ipairs({
+                            { "Hide display name", "HideDisplay", cfg.OnHideDisplay },
+                            { "Hide username", "HideUsername", cfg.OnHideUsername },
+                        }) do
+                            local t = target:AddToggle({
+                                Name = item[1], Default = cfg[item[2]] == true, Flag = flag(item[2]),
+                                Callback = function(v) change("Name", item[2], v, item[3]) end,
+                            })
+                            merge({ Name = { [item[2]] = t:Get() } })
+                        end
+                    end)
+                end
+                function api:AddHealth(opts) return addElement("Health", opts) end
+                function api:AddSkeleton(opts) return addElement("Skeleton", opts) end
+                function api:AddHighlight(opts) return addElement("Highlight", opts) end
 
                 update()
                 return api
