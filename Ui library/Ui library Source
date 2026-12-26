@@ -1,9 +1,15 @@
+-- NeverUI: Neverlose-style Roblox UI library (executor script or ModuleScript)
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
 
-local Library = { Flags = {} }
+local Library = { Flags = {}, _Controls = {} }
+
+local function registerControl(opts, api)
+    if opts and opts.Flag then Library._Controls[opts.Flag] = api end
+    return api
+end
 
 local LOGO = "rbxassetid://138773730625079"
 local VERSION_URL = "https://raw.githubusercontent.com/fazlybye/Version/refs/heads/main/Runtime%20Version"
@@ -73,6 +79,7 @@ local function fire(callback, value)
     if callback then task.spawn(callback, value) end
 end
 
+-- squish on press, bounce on release
 local function springy(button)
     local s = Instance.new("UIScale")
     s.Parent = button
@@ -84,6 +91,7 @@ local function springy(button)
     end)
 end
 
+-- Lucide names from https://lucide.dev/icons, served as Roblox spritesheets by this community pack
 local LUCIDE_URL = "https://raw.githubusercontent.com/deividcomsono/lucide-roblox-direct/refs/heads/main/source.lua"
 local lucide
 
@@ -96,6 +104,7 @@ local function getLucide()
     return lucide
 end
 
+-- icon: Lucide name ("crosshair"), "rbxassetid://..." string, or asset id number
 local function applyIcon(image, icon)
     if type(icon) == "number" then icon = "rbxassetid://" .. icon end
     if type(icon) ~= "string" then return false end
@@ -114,6 +123,7 @@ local function applyIcon(image, icon)
     return true
 end
 
+-- accent border that fades in while a textbox is being typed in
 local function focusGlow(box)
     local s = Instance.new("UIStroke")
     s.Color, s.Transparency, s.ApplyStrokeMode = C.Accent, 1, Enum.ApplyStrokeMode.Border
@@ -153,12 +163,13 @@ function Library:CreateWindow(opts)
 
     local main = new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(620, 430), BackgroundColor3 = C.Window, Active = true,
+        Size = UDim2.fromOffset(760, 520), BackgroundColor3 = C.Window, Active = true,
     }, gui)
     corner(main, 8)
     stroke(main)
     local scale = new("UIScale", {}, main)
 
+    -- popup layer: dropdown lists live here so sections never clip them
     local overlay = new("TextButton", {
         Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "",
         Visible = false, ZIndex = 10,
@@ -186,7 +197,7 @@ function Library:CreateWindow(opts)
     end
     connect(overlay.Activated, closePopup)
 
-    local normalSize = UDim2.fromOffset(620, 430)
+    local normalSize = UDim2.fromOffset(760, 520)
     local full, home = false, main.Position
     local function resting()
         return full and UDim2.fromScale(0.5, 0.5) or home
@@ -206,7 +217,7 @@ function Library:CreateWindow(opts)
         local cam = Workspace.CurrentCamera
         if not cam then return end
         local v = cam.ViewportSize
-        baseScale = math.clamp(math.min(v.X / 660, v.Y / 500), 0.5, 1)
+        baseScale = math.clamp(math.min(v.X / 800, v.Y / 600), 0.5, 1)
         scale.Scale = baseScale
         closePopup()
         if full then sizeMain(0) end
@@ -234,6 +245,7 @@ function Library:CreateWindow(opts)
         if isPress(input) then endDrag() end
     end)
 
+    -- sidebar
     local side = new("Frame", { Size = UDim2.new(0, 150, 1, 0), BackgroundColor3 = C.Sidebar }, main)
     corner(side, 8)
     local logo = new("ImageLabel", {
@@ -281,6 +293,7 @@ function Library:CreateWindow(opts)
     label(side, opts.UserTag or ("@" .. player.Name), UDim2.new(1, -52, 0, 12), UDim2.new(0, 46, 1, -26),
         { TextSize = 10, TextColor3 = C.Muted })
 
+    -- top bar
     local top = new("Frame", {
         Position = UDim2.fromOffset(150, 0), Size = UDim2.new(1, -150, 0, 46),
         BackgroundTransparency = 1, Active = true,
@@ -315,6 +328,7 @@ function Library:CreateWindow(opts)
 
     local swipe, closeDialog
 
+    -- touch: corner line that is swiped down or left to reopen
     swipe = new("TextButton", {
         AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -4, 0, 4),
         Size = UDim2.fromOffset(60, 60), BackgroundTransparency = 1, Text = "", Visible = false, ZIndex = 20,
@@ -402,6 +416,7 @@ function Library:CreateWindow(opts)
         end)
     end)
 
+    -- minimize, full screen and close, drawn from frames
     local function windowButton(x, onClick)
         local b = new("TextButton", {
             Position = UDim2.new(1, x, 0, 11), Size = UDim2.fromOffset(24, 24),
@@ -512,6 +527,7 @@ function Library:CreateWindow(opts)
     end
     connect(search:GetPropertyChangedSignal("Text"), applySearch)
 
+    -- shared by Dropdown and MultiDropdown
     local function makeDropdown(button, o, multi)
         local options = o.Options or {}
         local selected = {}
@@ -555,10 +571,27 @@ function Library:CreateWindow(opts)
         function api:Refresh(newOptions)
             closePopup()
             local old = values()
-            options = newOptions
+            options = type(newOptions) == "table" and table.clone(newOptions) or {}
             choose(multi and old or old[1])
             commit(true)
+            return api
         end
+        function api:Add(name)
+            if type(name) ~= "string" or name == "" or table.find(options, name) then return false end
+            table.insert(options, name)
+            return api:Refresh(options)
+        end
+        function api:Remove(name)
+            local index = table.find(options, name)
+            if not index then return false end
+            table.remove(options, index)
+            selected[name] = nil
+            commit(true)
+            return api:Refresh(options)
+        end
+        api.AddOption = api.Add
+        api.RemoveOption = api.Remove
+        function api:GetOptions() return table.clone(options) end
 
         connect(button.MouseEnter, function() tween(button, 0.15, { BackgroundColor3 = C.Off }) end)
         connect(button.MouseLeave, function() tween(button, 0.2, { BackgroundColor3 = C.Control }) end)
@@ -613,7 +646,7 @@ function Library:CreateWindow(opts)
 
         choose(o.Default)
         commit(true)
-        return api
+        return registerControl(o, api)
     end
 
     local function project(camera, aspect, point)
@@ -623,6 +656,7 @@ function Library:CreateWindow(opts)
         return Vector2.new(0.5 + rel.X / (k * aspect), 0.5 - rel.Y / k)
     end
 
+    -- viewport holding an anchored copy of the local avatar, root at the origin
     local function avatarView(parent, onChange)
         local view = new("ViewportFrame", {
             Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.Window, ClipsDescendants = true,
@@ -695,6 +729,7 @@ function Library:CreateWindow(opts)
 
     local categories, looseTabs = 0, 0
 
+    -- tabs sort by category first, so a tab can be added to any category at any time
     function Window:AddCategory(name)
         categories = categories + 1
         local category = { Index = categories, Count = 0 }
@@ -726,6 +761,7 @@ function Library:CreateWindow(opts)
             Position = UDim2.fromOffset(7, 6), Size = UDim2.fromOffset(16, 16),
             BackgroundTransparency = 1, ImageColor3 = C.Text, Visible = false,
         }, tab.Button)
+        -- the ring stays as the fallback when no icon is given or it cannot load
         local ring = new("Frame", {
             Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(10, 10), BackgroundTransparency = 1,
         }, tab.Button)
@@ -781,11 +817,12 @@ function Library:CreateWindow(opts)
             local AXES = { Vector3.xAxis, Vector3.yAxis, Vector3.zAxis }
             local TINT = { Color3.fromRGB(235, 80, 80), Color3.fromRGB(80, 220, 110), C.Accent }
             local boxSize, offset = o.Size or Vector3.new(6, 6, 6), o.Offset or Vector3.zero
+            -- MaxSize: one number for all axes, or a Vector3 for a limit per axis
             local maxSize = o.MaxSize or 2048
             if type(maxSize) == "number" then maxSize = Vector3.new(maxSize, maxSize, maxSize) end
             maxSize = maxSize:Max(Vector3.one * 0.1)
             boxSize = boxSize:Min(maxSize):Max(Vector3.one * 0.1)
-            local frameSize = boxSize
+            local frameSize = boxSize -- camera framing stays put while resizing
             local enabled, selected, mode, opened = o.Default == true, false, "Move", false
             local yaw, pitch = math.rad(25), math.rad(12)
             local stage, screen, draw, block, toolbar
@@ -798,6 +835,7 @@ function Library:CreateWindow(opts)
             local grow = new("NumberValue", { Value = enabled and 1 or 0 }, card)
 
             local function setLine(line, a, b, size, thickness)
+                -- clip to the preview: Roblox does not clip rotated frames
                 local d, t0, t1 = b - a, 0, 1
                 for _, e in ipairs({ { -d.X, a.X }, { d.X, 1 - a.X }, { -d.Y, a.Y }, { d.Y, 1 - a.Y } }) do
                     if e[1] == 0 then
@@ -844,6 +882,7 @@ function Library:CreateWindow(opts)
                 if grow.Value <= 0.01 then return end
                 draw.Visible = true
                 block.Size, block.CFrame, block.Transparency = shown, CFrame.new(offset), 0.75
+                -- 0.05 stud outline converted to pixels at the current zoom
                 local outline = math.max(1, math.floor(0.05 * size.Y / (2 * distance * half) / scale.Scale + 0.5))
 
                 local corners, lo, hi = {}, Vector2.new(math.huge, math.huge), Vector2.new(-math.huge, -math.huge)
@@ -947,6 +986,7 @@ function Library:CreateWindow(opts)
                 Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 3,
             }, screen)
 
+            -- move / resize bar, drawn from frames so no asset ids are needed
             toolbar = new("Frame", {
                 Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(68, 34),
                 BackgroundColor3 = C.Sidebar, Visible = false, ZIndex = 4, Active = true,
@@ -1095,10 +1135,12 @@ function Library:CreateWindow(opts)
                 makeInputs(drawer, "Offset", 0.67, 26, 0.26, 25)
             end
 
+            -- Simple view: plain controls, no preview
             local panel = new("Frame", {
                 Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.Section, Visible = false, ZIndex = 5,
             }, card)
             corner(panel, 8)
+            -- titled, bordered boxes like the sections on the other tabs
             local groups = {}
             local function group(title, x, y, height)
                 local holder = new("Frame", {
@@ -1191,7 +1233,7 @@ function Library:CreateWindow(opts)
 
             paintToggle(0)
             changed()
-            return api
+            return registerControl(o, api)
         end
 
         function tab:AddSection(title, side_)
@@ -1265,7 +1307,7 @@ function Library:CreateWindow(opts)
                 function api:Get() return state end
                 connect(r.Activated, function() state = not state apply() end)
                 apply(true)
-                return api
+                return registerControl(o, api)
             end
 
             function section:AddSlider(o)
@@ -1330,7 +1372,7 @@ function Library:CreateWindow(opts)
                     end
                 end)
                 set(o.Default or min, true)
-                return api
+                return registerControl(o, api)
             end
 
             function section:AddTextbox(o)
@@ -1354,7 +1396,7 @@ function Library:CreateWindow(opts)
                 function api:Get() return box.Text end
                 connect(box.FocusLost, function() commit() end)
                 commit(true)
-                return api
+                return registerControl(o, api)
             end
 
             local function dropdownRow(o, multi)
@@ -1377,6 +1419,7 @@ function Library:CreateWindow(opts)
                     Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -16, 1, -16), BackgroundTransparency = 1,
                 }, holder)
                 local rgb = Color3.fromRGB
+                -- values copied from the five RunTime ESP scripts
                 local style = {
                     Box = {
                         MainColor = rgb(0, 0, 0), OutlineColor = rgb(255, 255, 255), GlowColor = rgb(0, 0, 0),
@@ -1392,7 +1435,7 @@ function Library:CreateWindow(opts)
                         Color = rgb(255, 255, 255), UsernameColor = rgb(180, 180, 180), Outline = true,
                         OutlineColor = rgb(0, 0, 0), HeightRatio = 0.12, MaxSize = 20, MinSize = 6,
                         UsernameSizeOffset = 2, UsernameMinSize = 5, Gap = 4, UsernameGap = 1,
-                        Size = 0, HideDisplay = false, HideUsername = false,
+                        Size = 0, HideDisplay = false, HideUsername = false, -- Size 0 = follow box height
                     },
                     Highlight = {
                         FillColor = rgb(0, 0, 0), OutlineColor = rgb(255, 255, 255),
@@ -1533,6 +1576,8 @@ function Library:CreateWindow(opts)
                     place(image, round(minX) + inset, round(minY) + inset, size, size)
                 end
 
+                -- Highlight does not render inside a ViewportFrame, so flat white copies stand in:
+                -- four nudged copies behind the avatar make the outline, a tinted copy on top is the fill
                 local function buildShadows()
                     if shownModel == stage.Model then return end
                     shownModel = stage.Model
@@ -1709,6 +1754,7 @@ function Library:CreateWindow(opts)
                 displayName = tag(Players.LocalPlayer.DisplayName)
                 userName = tag("@" .. Players.LocalPlayer.Name)
 
+                -- drag sideways to spin the avatar
                 local hit = new("TextButton", {
                     Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 40,
                 }, draw)
@@ -1779,6 +1825,7 @@ function Library:CreateWindow(opts)
                         opened = on
                         for _, entry in ipairs(rows) do
                             entry.Shown = on
+                            -- rows stay drawn while the box folds shut
                             if on then entry.Frame.Visible = true end
                         end
                         if on then applySearch() end
@@ -1894,6 +1941,151 @@ function Library:CreateWindow(opts)
     end
 
     return Window
+end
+
+-- Built-in persistent configuration manager.
+-- Requires executor filesystem functions; gracefully reports unavailable support.
+function Library:CreateConfigManager(window, options)
+    options = options or {}
+    assert(window, "CreateConfigManager requires a Window")
+    local ROOT = options.Folder or "NeverUI"
+    local CONFIGS, AUTOLOAD = ROOT .. "/Configs", ROOT .. "/autoload.txt"
+    local function fsReady()
+        return type(makefolder) == "function" and type(isfolder) == "function"
+            and type(writefile) == "function" and type(readfile) == "function"
+            and type(listfiles) == "function" and type(isfile) == "function"
+            and type(delfile) == "function"
+    end
+    local function ensureFolders()
+        if not fsReady() then return false, "Executor filesystem API unavailable" end
+        if not isfolder(ROOT) then makefolder(ROOT) end
+        if not isfolder(CONFIGS) then makefolder(CONFIGS) end
+        return true
+    end
+    local function validName(name)
+        return type(name) == "string" and #name > 0 and #name <= 32
+            and not string.find(name, "[^%w_%- ]")
+    end
+    local function path(name) return CONFIGS .. "/" .. name .. ".json" end
+    local function encode(value)
+        local kind = typeof(value)
+        if kind == "Vector3" then return { __type = "Vector3", x = value.X, y = value.Y, z = value.Z } end
+        if kind == "Color3" then return { __type = "Color3", r = value.R, g = value.G, b = value.B } end
+        if kind == "CFrame" then return { __type = "CFrame", c = { value:GetComponents() } } end
+        if kind == "EnumItem" then return { __type = "EnumItem", enum = value.EnumType.Name, name = value.Name } end
+        if type(value) ~= "table" then return value end
+        local out = {}
+        for k, v in pairs(value) do
+            if type(k) == "string" or type(k) == "number" then out[k] = encode(v) end
+        end
+        return out
+    end
+    local function decode(value)
+        if type(value) ~= "table" then return value end
+        if value.__type == "Vector3" then return Vector3.new(value.x, value.y, value.z) end
+        if value.__type == "Color3" then return Color3.new(value.r, value.g, value.b) end
+        if value.__type == "CFrame" and type(value.c) == "table" then return CFrame.new(table.unpack(value.c)) end
+        if value.__type == "EnumItem" and Enum[value.enum] then return Enum[value.enum][value.name] end
+        local out = {}
+        for k, v in pairs(value) do out[k] = decode(v) end
+        return out
+    end
+    local function notify(message)
+        if type(options.Notify) == "function" then options.Notify(message) else warn("NeverUI Configs: " .. message) end
+    end
+    local category = window:AddCategory("Settings")
+    local tab = category:AddTab("Configs", "folder")
+    local saveSection = tab:AddSection("Configuration", "Left")
+    local nameBox = saveSection:AddTextbox({ Name = "Config name", Placeholder = "Enter a name", Default = "" })
+    local selected = saveSection:AddDropdown({ Name = "Saved configs", Options = {}, Default = nil })
+    local function refreshList()
+        local ok, err = ensureFolders()
+        if not ok then notify(err) return end
+        local names = {}
+        for _, file in ipairs(listfiles(CONFIGS)) do
+            local name = string.match(file, "([^/\\]+)%.json$")
+            if name then table.insert(names, name) end
+        end
+        table.sort(names)
+        selected:Refresh(names)
+    end
+    local function save(name)
+        if not validName(name) then notify("Enter a valid config name (1-32 letters, numbers, spaces, _ or -)") return false end
+        local ok, err = ensureFolders()
+        if not ok then notify(err) return false end
+        local payload = { Version = 1, Flags = encode(Library.Flags) }
+        local success, result = pcall(function()
+            writefile(path(name), game:GetService("HttpService"):JSONEncode(payload))
+        end)
+        if not success then notify("Save failed: " .. tostring(result)) return false end
+        refreshList()
+        selected:Set(name)
+        notify("Saved " .. name)
+        return true
+    end
+    local function load(name)
+        if not validName(name) then notify("Select a config first") return false end
+        local ok, err = ensureFolders()
+        if not ok then notify(err) return false end
+        if not isfile(path(name)) then notify("Config not found") return false end
+        local success, payload = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(readfile(path(name)))
+        end)
+        if not success or type(payload) ~= "table" or type(payload.Flags) ~= "table" then
+            notify("Config is invalid or unreadable") return false
+        end
+        local flags = decode(payload.Flags)
+        for flag, value in pairs(flags) do
+            local control = Library._Controls[flag]
+            if control and type(control.Set) == "function" then
+                pcall(function() control:Set(value) end)
+            else
+                Library.Flags[flag] = value
+            end
+        end
+        notify("Loaded " .. name)
+        return true
+    end
+    saveSection:AddButton({ Name = "Save Config", Callback = function() save(nameBox:Get()) end })
+    saveSection:AddButton({ Name = "Overwrite Selected", Callback = function() save(selected:Get()) end })
+    saveSection:AddButton({ Name = "Refresh Config List", Callback = refreshList })
+    local manage = tab:AddSection("Manage", "Right")
+    manage:AddButton({ Name = "Load Selected", Callback = function() load(selected:Get()) end })
+    manage:AddButton({ Name = "Delete Selected", Callback = function()
+        local name = selected:Get()
+        if not validName(name) then notify("Select a config first") return end
+        local ok, err = ensureFolders()
+        if not ok then notify(err) return end
+        if not isfile(path(name)) then notify("Config not found") return end
+        local success, result = pcall(delfile, path(name))
+        if not success then notify("Delete failed: " .. tostring(result)) return end
+        refreshList()
+        notify("Deleted " .. name)
+    end })
+    manage:AddButton({ Name = "Set Auto Load", Callback = function()
+        local name = selected:Get()
+        if not validName(name) then notify("Select a config first") return end
+        local ok, err = ensureFolders()
+        if not ok then notify(err) return end
+        writefile(AUTOLOAD, name)
+        notify("Auto load set to " .. name)
+    end })
+    manage:AddButton({ Name = "Unset Auto Load", Callback = function()
+        local ok, err = ensureFolders()
+        if not ok then notify(err) return end
+        if isfile(AUTOLOAD) then delfile(AUTOLOAD) end
+        notify("Auto load disabled")
+    end })
+    refreshList()
+    if fsReady() then
+        pcall(function()
+            if isfile(AUTOLOAD) then
+                local name = readfile(AUTOLOAD)
+                if validName(name) then task.defer(load, name) end
+            end
+        end)
+    end
+    return { Refresh = refreshList, Load = load, Save = save }
 end
 
 return Library
