@@ -1390,74 +1390,201 @@ function Library:CreateWindow(opts)
                     BackgroundColor3 = C.Control, Text = "", AutoButtonColor = false,
                 }, r)
                 corner(button)
+                local color = o.Default or C.Accent
                 local swatch = new("Frame", {
                     Position = UDim2.new(1, -28, 0, 3), Size = UDim2.fromOffset(22, 14),
-                    BackgroundColor3 = o.Default or C.Accent,
+                    BackgroundColor3 = color,
                 }, button)
                 corner(swatch, 3)
                 stroke(swatch)
                 local hexLabel = label(button, "", UDim2.new(1, -38, 1, 0), UDim2.fromOffset(8, 0),
                     { TextSize = 10, TextColor3 = C.Muted })
-                local color = o.Default or C.Accent
                 local api = {}
-                local function hex(c)
-                    local rr, gg, bb = math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5)
-                    return string.format("#%02X%02X%02X", rr, gg, bb)
+                local h, sat, val = color:ToHSV()
+                local popup, square, hueBar, marker, hueMarker
+                local hexBox, rgbBoxes = nil, {}
+                local draggingSquare, draggingHue = false, false
+
+                local function toHex(c)
+                    return string.format("#%02X%02X%02X",
+                        math.floor(c.R * 255 + 0.5),
+                        math.floor(c.G * 255 + 0.5),
+                        math.floor(c.B * 255 + 0.5))
                 end
                 local function apply(value, silent)
                     if typeof(value) ~= "Color3" then return end
                     color = value
+                    h, sat, val = color:ToHSV()
                     swatch.BackgroundColor3 = color
-                    hexLabel.Text = hex(color)
+                    hexLabel.Text = toHex(color)
                     if o.Flag then Library.Flags[o.Flag] = color end
+                    if popup and popup.Parent then
+                        if square then square.BackgroundColor3 = Color3.fromHSV(h, 1, 1) end
+                        if marker then marker.Position = UDim2.new(sat, -6, 1 - val, -6) end
+                        if hueMarker then hueMarker.Position = UDim2.new(h, -3, 0, -2) end
+                        if hexBox and not hexBox:IsFocused() then hexBox.Text = toHex(color) end
+                        local channels = {
+                            math.floor(color.R * 255 + 0.5),
+                            math.floor(color.G * 255 + 0.5),
+                            math.floor(color.B * 255 + 0.5),
+                        }
+                        for i, box in ipairs(rgbBoxes) do
+                            if box and not box:IsFocused() then box.Text = tostring(channels[i]) end
+                        end
+                    end
                     if not silent then fire(o.Callback, color) end
                 end
                 function api:Set(value) apply(value) end
                 function api:Get() return color end
+
+                local function updateFromSquare(pos)
+                    if not square then return end
+                    local p, size = square.AbsolutePosition, square.AbsoluteSize
+                    sat = math.clamp((pos.X - p.X) / math.max(size.X, 1), 0, 1)
+                    val = 1 - math.clamp((pos.Y - p.Y) / math.max(size.Y, 1), 0, 1)
+                    apply(Color3.fromHSV(h, sat, val))
+                end
+                local function updateFromHue(pos)
+                    if not hueBar then return end
+                    local p, size = hueBar.AbsolutePosition, hueBar.AbsoluteSize
+                    h = math.clamp((pos.X - p.X) / math.max(size.X, 1), 0, 1)
+                    apply(Color3.fromHSV(h, sat, val))
+                end
+                connect(UIS.InputChanged, function(input)
+                    if draggingSquare and isMove(input) then updateFromSquare(input.Position) end
+                    if draggingHue and isMove(input) then updateFromHue(input.Position) end
+                end)
+                connect(UIS.InputEnded, function(input)
+                    if input.UserInputType == Enum.UserInputType.MouseButton1
+                        or input.UserInputType == Enum.UserInputType.Touch then
+                        draggingSquare, draggingHue = false, false
+                    end
+                end)
+
                 connect(button.Activated, function()
                     closePopup()
-                    local s = baseScale
+                    rgbBoxes = {}
+                    local scaleValue = baseScale
                     local pos = button.AbsolutePosition - overlay.AbsolutePosition
                     overlay.Visible = true
                     popup = new("Frame", {
-                        Position = UDim2.fromOffset(pos.X, pos.Y + button.AbsoluteSize.Y + 4),
-                        Size = UDim2.fromOffset(220, 88), BackgroundColor3 = C.Control, ZIndex = 12,
+                        Position = UDim2.fromOffset(pos.X, pos.Y + button.AbsoluteSize.Y + 5),
+                        Size = UDim2.fromOffset(320, 286), BackgroundColor3 = C.Control, ZIndex = 12,
                     }, layer)
-                    corner(popup)
+                    corner(popup, 9)
                     stroke(popup)
-                    new("UIScale", { Scale = s }, popup)
-                    local input = new("TextBox", {
-                        Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -16, 0, 24),
-                        BackgroundColor3 = C.Window, Text = hex(color), PlaceholderText = "#RRGGBB",
-                        TextColor3 = C.Text, PlaceholderColor3 = C.Muted, Font = Enum.Font.Gotham,
-                        TextSize = 11, ClearTextOnFocus = false,
+                    new("UIScale", { Scale = scaleValue }, popup)
+
+                    square = new("Frame", {
+                        Position = UDim2.fromOffset(12, 12), Size = UDim2.new(1, -24, 0, 158),
+                        BackgroundColor3 = Color3.fromHSV(h, 1, 1), ClipsDescendants = true, ZIndex = 13,
                     }, popup)
-                    corner(input)
-                    focusGlow(input)
-                    connect(input.FocusLost, function()
-                        local value = string.gsub(input.Text, "#", "")
-                        if #value == 6 and string.match(value, "^%x%x%x%x%x%x$") then
-                            local rr = tonumber(string.sub(value, 1, 2), 16)
-                            local gg = tonumber(string.sub(value, 3, 4), 16)
-                            local bb = tonumber(string.sub(value, 5, 6), 16)
-                            apply(Color3.fromRGB(rr, gg, bb))
-                        else
-                            input.Text = hex(color)
-                        end
+                    corner(square, 7)
+                    local white = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1,1,1), ZIndex = 14 }, square)
+                    new("UIGradient", {
+                        Rotation = 0,
+                        Color = ColorSequence.new(Color3.new(1,1,1), Color3.new(1,1,1)),
+                        Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1)}),
+                    }, white)
+                    local black = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0,0,0), ZIndex = 15 }, square)
+                    new("UIGradient", {
+                        Rotation = 90,
+                        Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0)}),
+                    }, black)
+                    marker = new("Frame", {
+                        AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(sat, 0, 1-val, 0),
+                        Size = UDim2.fromOffset(12, 12), BackgroundColor3 = Color3.fromRGB(255,255,255),
+                        ZIndex = 17,
+                    }, square)
+                    corner(marker, 8)
+                    new("UIStroke", { Color = Color3.fromRGB(30,30,35), Thickness = 2 }, marker)
+                    local squareHit = new("TextButton", {
+                        Size = UDim2.fromScale(1,1), BackgroundTransparency = 1, Text = "", ZIndex = 18,
+                    }, square)
+                    connect(squareHit.InputBegan, function(input)
+                        if isPress(input) then draggingSquare = true; updateFromSquare(input.Position) end
                     end)
-                    local presets = {
-                        Color3.fromRGB(255, 80, 80), Color3.fromRGB(255, 190, 70),
-                        Color3.fromRGB(90, 220, 120), Color3.fromRGB(80, 170, 255),
-                        Color3.fromRGB(170, 110, 255), Color3.fromRGB(245, 245, 245),
+
+                    hueBar = new("Frame", {
+                        Position = UDim2.fromOffset(12, 180), Size = UDim2.new(1, -24, 0, 15),
+                        BackgroundColor3 = Color3.new(1,1,1), ZIndex = 13,
+                    }, popup)
+                    corner(hueBar, 8)
+                    new("UIGradient", {
+                        Color = ColorSequence.new({
+                            ColorSequenceKeypoint.new(0, Color3.fromRGB(255,0,0)),
+                            ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255,255,0)),
+                            ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0,255,0)),
+                            ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0,255,255)),
+                            ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0,0,255)),
+                            ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255,0,255)),
+                            ColorSequenceKeypoint.new(1, Color3.fromRGB(255,0,0)),
+                        }),
+                    }, hueBar)
+                    hueMarker = new("Frame", {
+                        AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(h, 0, 0.5, 0),
+                        Size = UDim2.fromOffset(13, 23), BackgroundColor3 = Color3.fromRGB(245,245,245), ZIndex = 15,
+                    }, hueBar)
+                    corner(hueMarker, 8)
+                    new("UIStroke", { Color = Color3.fromRGB(50,50,60), Thickness = 1 }, hueMarker)
+                    local hueHit = new("TextButton", {
+                        Size = UDim2.fromScale(1,1), BackgroundTransparency = 1, Text = "", ZIndex = 16,
+                    }, hueBar)
+                    connect(hueHit.InputBegan, function(input)
+                        if isPress(input) then draggingHue = true; updateFromHue(input.Position) end
+                    end)
+
+                    local headers = {"Hex", "R", "G", "B"}
+                    local widths = {116, 54, 54, 54}
+                    local x = 12
+                    local values = {
+                        toHex(color),
+                        tostring(math.floor(color.R * 255 + 0.5)),
+                        tostring(math.floor(color.G * 255 + 0.5)),
+                        tostring(math.floor(color.B * 255 + 0.5)),
                     }
-                    for i, preset in ipairs(presets) do
-                        local chip = new("TextButton", {
-                            Position = UDim2.fromOffset(8 + (i - 1) * 34, 42), Size = UDim2.fromOffset(27, 27),
-                            BackgroundColor3 = preset, Text = "", ZIndex = 13,
+                    for i = 1, 4 do
+                        label(popup, headers[i], UDim2.fromOffset(widths[i], 17), UDim2.fromOffset(x, 204),
+                            { TextSize = 11, TextColor3 = C.Muted, ZIndex = 13 })
+                        local box = new("TextBox", {
+                            Position = UDim2.fromOffset(x, 224), Size = UDim2.fromOffset(widths[i], 30),
+                            BackgroundColor3 = C.Window, TextColor3 = C.Text, PlaceholderColor3 = C.Muted,
+                            Text = values[i], ClearTextOnFocus = false, Font = Enum.Font.Gotham,
+                            TextSize = 12, ZIndex = 14,
                         }, popup)
-                        corner(chip, 4)
-                        connect(chip.Activated, function() apply(preset); closePopup() end)
+                        corner(box, 5)
+                        stroke(box)
+                        focusGlow(box)
+                        if i == 1 then
+                            hexBox = box
+                            connect(box.FocusLost, function()
+                                local raw = string.gsub(box.Text, "#", "")
+                                if #raw == 6 and string.match(raw, "^%x%x%x%x%x%x$") then
+                                    apply(Color3.fromRGB(tonumber(raw:sub(1,2),16), tonumber(raw:sub(3,4),16), tonumber(raw:sub(5,6),16)))
+                                else
+                                    box.Text = toHex(color)
+                                end
+                            end)
+                        else
+                            rgbBoxes[i-1] = box
+                            local channel = i-1
+                            connect(box.FocusLost, function()
+                                local n = tonumber(box.Text)
+                                if n then
+                                    n = math.clamp(math.floor(n + 0.5), 0, 255)
+                                    local rr = math.floor(color.R * 255 + 0.5)
+                                    local gg = math.floor(color.G * 255 + 0.5)
+                                    local bb = math.floor(color.B * 255 + 0.5)
+                                    if channel == 1 then rr = n elseif channel == 2 then gg = n else bb = n end
+                                    apply(Color3.fromRGB(rr, gg, bb))
+                                else
+                                    box.Text = tostring(({math.floor(color.R*255+0.5), math.floor(color.G*255+0.5), math.floor(color.B*255+0.5)})[channel])
+                                end
+                            end)
+                        end
+                        x = x + widths[i] + 5
                     end
+                    apply(color, true)
                 end)
                 apply(color, true)
                 return api
