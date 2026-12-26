@@ -4,12 +4,7 @@ local UIS = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
 
-local Library = { Flags = {}, _Controls = {} }
-
-local function registerControl(opts, api)
-    if opts and opts.Flag then Library._Controls[opts.Flag] = api end
-    return api
-end
+local Library = { Flags = {} }
 
 local LOGO = "rbxassetid://138773730625079"
 local VERSION_URL = "https://raw.githubusercontent.com/fazlybye/Version/refs/heads/main/Runtime%20Version"
@@ -163,7 +158,7 @@ function Library:CreateWindow(opts)
 
     local main = new("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(760, 520), BackgroundColor3 = C.Window, Active = true,
+        Size = UDim2.fromOffset(620, 430), BackgroundColor3 = C.Window, Active = true,
     }, gui)
     corner(main, 8)
     stroke(main)
@@ -197,7 +192,7 @@ function Library:CreateWindow(opts)
     end
     connect(overlay.Activated, closePopup)
 
-    local normalSize = UDim2.fromOffset(760, 520)
+    local normalSize = UDim2.fromOffset(620, 430)
     local full, home = false, main.Position
     local function resting()
         return full and UDim2.fromScale(0.5, 0.5) or home
@@ -217,7 +212,7 @@ function Library:CreateWindow(opts)
         local cam = Workspace.CurrentCamera
         if not cam then return end
         local v = cam.ViewportSize
-        baseScale = math.clamp(math.min(v.X / 800, v.Y / 600), 0.5, 1)
+        baseScale = math.clamp(math.min(v.X / 660, v.Y / 500), 0.5, 1)
         scale.Scale = baseScale
         closePopup()
         if full then sizeMain(0) end
@@ -571,27 +566,10 @@ function Library:CreateWindow(opts)
         function api:Refresh(newOptions)
             closePopup()
             local old = values()
-            options = type(newOptions) == "table" and table.clone(newOptions) or {}
+            options = newOptions
             choose(multi and old or old[1])
             commit(true)
-            return api
         end
-        function api:Add(name)
-            if type(name) ~= "string" or name == "" or table.find(options, name) then return false end
-            table.insert(options, name)
-            return api:Refresh(options)
-        end
-        function api:Remove(name)
-            local index = table.find(options, name)
-            if not index then return false end
-            table.remove(options, index)
-            selected[name] = nil
-            commit(true)
-            return api:Refresh(options)
-        end
-        api.AddOption = api.Add
-        api.RemoveOption = api.Remove
-        function api:GetOptions() return table.clone(options) end
 
         connect(button.MouseEnter, function() tween(button, 0.15, { BackgroundColor3 = C.Off }) end)
         connect(button.MouseLeave, function() tween(button, 0.2, { BackgroundColor3 = C.Control }) end)
@@ -646,7 +624,7 @@ function Library:CreateWindow(opts)
 
         choose(o.Default)
         commit(true)
-        return registerControl(o, api)
+        return api
     end
 
     local function project(camera, aspect, point)
@@ -1233,7 +1211,7 @@ function Library:CreateWindow(opts)
 
             paintToggle(0)
             changed()
-            return registerControl(o, api)
+            return api
         end
 
         function tab:AddSection(title, side_)
@@ -1307,7 +1285,7 @@ function Library:CreateWindow(opts)
                 function api:Get() return state end
                 connect(r.Activated, function() state = not state apply() end)
                 apply(true)
-                return registerControl(o, api)
+                return api
             end
 
             function section:AddSlider(o)
@@ -1372,7 +1350,7 @@ function Library:CreateWindow(opts)
                     end
                 end)
                 set(o.Default or min, true)
-                return registerControl(o, api)
+                return api
             end
 
             function section:AddTextbox(o)
@@ -1396,7 +1374,7 @@ function Library:CreateWindow(opts)
                 function api:Get() return box.Text end
                 connect(box.FocusLost, function() commit() end)
                 commit(true)
-                return registerControl(o, api)
+                return api
             end
 
             local function dropdownRow(o, multi)
@@ -1941,151 +1919,6 @@ function Library:CreateWindow(opts)
     end
 
     return Window
-end
-
--- Built-in persistent configuration manager.
--- Requires executor filesystem functions; gracefully reports unavailable support.
-function Library:CreateConfigManager(window, options)
-    options = options or {}
-    assert(window, "CreateConfigManager requires a Window")
-    local ROOT = options.Folder or "NeverUI"
-    local CONFIGS, AUTOLOAD = ROOT .. "/Configs", ROOT .. "/autoload.txt"
-    local function fsReady()
-        return type(makefolder) == "function" and type(isfolder) == "function"
-            and type(writefile) == "function" and type(readfile) == "function"
-            and type(listfiles) == "function" and type(isfile) == "function"
-            and type(delfile) == "function"
-    end
-    local function ensureFolders()
-        if not fsReady() then return false, "Executor filesystem API unavailable" end
-        if not isfolder(ROOT) then makefolder(ROOT) end
-        if not isfolder(CONFIGS) then makefolder(CONFIGS) end
-        return true
-    end
-    local function validName(name)
-        return type(name) == "string" and #name > 0 and #name <= 32
-            and not string.find(name, "[^%w_%- ]")
-    end
-    local function path(name) return CONFIGS .. "/" .. name .. ".json" end
-    local function encode(value)
-        local kind = typeof(value)
-        if kind == "Vector3" then return { __type = "Vector3", x = value.X, y = value.Y, z = value.Z } end
-        if kind == "Color3" then return { __type = "Color3", r = value.R, g = value.G, b = value.B } end
-        if kind == "CFrame" then return { __type = "CFrame", c = { value:GetComponents() } } end
-        if kind == "EnumItem" then return { __type = "EnumItem", enum = value.EnumType.Name, name = value.Name } end
-        if type(value) ~= "table" then return value end
-        local out = {}
-        for k, v in pairs(value) do
-            if type(k) == "string" or type(k) == "number" then out[k] = encode(v) end
-        end
-        return out
-    end
-    local function decode(value)
-        if type(value) ~= "table" then return value end
-        if value.__type == "Vector3" then return Vector3.new(value.x, value.y, value.z) end
-        if value.__type == "Color3" then return Color3.new(value.r, value.g, value.b) end
-        if value.__type == "CFrame" and type(value.c) == "table" then return CFrame.new(table.unpack(value.c)) end
-        if value.__type == "EnumItem" and Enum[value.enum] then return Enum[value.enum][value.name] end
-        local out = {}
-        for k, v in pairs(value) do out[k] = decode(v) end
-        return out
-    end
-    local function notify(message)
-        if type(options.Notify) == "function" then options.Notify(message) else warn("NeverUI Configs: " .. message) end
-    end
-    local category = window:AddCategory("Settings")
-    local tab = category:AddTab("Configs", "folder")
-    local saveSection = tab:AddSection("Configuration", "Left")
-    local nameBox = saveSection:AddTextbox({ Name = "Config name", Placeholder = "Enter a name", Default = "" })
-    local selected = saveSection:AddDropdown({ Name = "Saved configs", Options = {}, Default = nil })
-    local function refreshList()
-        local ok, err = ensureFolders()
-        if not ok then notify(err) return end
-        local names = {}
-        for _, file in ipairs(listfiles(CONFIGS)) do
-            local name = string.match(file, "([^/\\]+)%.json$")
-            if name then table.insert(names, name) end
-        end
-        table.sort(names)
-        selected:Refresh(names)
-    end
-    local function save(name)
-        if not validName(name) then notify("Enter a valid config name (1-32 letters, numbers, spaces, _ or -)") return false end
-        local ok, err = ensureFolders()
-        if not ok then notify(err) return false end
-        local payload = { Version = 1, Flags = encode(Library.Flags) }
-        local success, result = pcall(function()
-            writefile(path(name), game:GetService("HttpService"):JSONEncode(payload))
-        end)
-        if not success then notify("Save failed: " .. tostring(result)) return false end
-        refreshList()
-        selected:Set(name)
-        notify("Saved " .. name)
-        return true
-    end
-    local function load(name)
-        if not validName(name) then notify("Select a config first") return false end
-        local ok, err = ensureFolders()
-        if not ok then notify(err) return false end
-        if not isfile(path(name)) then notify("Config not found") return false end
-        local success, payload = pcall(function()
-            return game:GetService("HttpService"):JSONDecode(readfile(path(name)))
-        end)
-        if not success or type(payload) ~= "table" or type(payload.Flags) ~= "table" then
-            notify("Config is invalid or unreadable") return false
-        end
-        local flags = decode(payload.Flags)
-        for flag, value in pairs(flags) do
-            local control = Library._Controls[flag]
-            if control and type(control.Set) == "function" then
-                pcall(function() control:Set(value) end)
-            else
-                Library.Flags[flag] = value
-            end
-        end
-        notify("Loaded " .. name)
-        return true
-    end
-    saveSection:AddButton({ Name = "Save Config", Callback = function() save(nameBox:Get()) end })
-    saveSection:AddButton({ Name = "Overwrite Selected", Callback = function() save(selected:Get()) end })
-    saveSection:AddButton({ Name = "Refresh Config List", Callback = refreshList })
-    local manage = tab:AddSection("Manage", "Right")
-    manage:AddButton({ Name = "Load Selected", Callback = function() load(selected:Get()) end })
-    manage:AddButton({ Name = "Delete Selected", Callback = function()
-        local name = selected:Get()
-        if not validName(name) then notify("Select a config first") return end
-        local ok, err = ensureFolders()
-        if not ok then notify(err) return end
-        if not isfile(path(name)) then notify("Config not found") return end
-        local success, result = pcall(delfile, path(name))
-        if not success then notify("Delete failed: " .. tostring(result)) return end
-        refreshList()
-        notify("Deleted " .. name)
-    end })
-    manage:AddButton({ Name = "Set Auto Load", Callback = function()
-        local name = selected:Get()
-        if not validName(name) then notify("Select a config first") return end
-        local ok, err = ensureFolders()
-        if not ok then notify(err) return end
-        writefile(AUTOLOAD, name)
-        notify("Auto load set to " .. name)
-    end })
-    manage:AddButton({ Name = "Unset Auto Load", Callback = function()
-        local ok, err = ensureFolders()
-        if not ok then notify(err) return end
-        if isfile(AUTOLOAD) then delfile(AUTOLOAD) end
-        notify("Auto load disabled")
-    end })
-    refreshList()
-    if fsReady() then
-        pcall(function()
-            if isfile(AUTOLOAD) then
-                local name = readfile(AUTOLOAD)
-                if validName(name) then task.defer(load, name) end
-            end
-        end)
-    end
-    return { Refresh = refreshList, Load = load, Save = save }
 end
 
 return Library
